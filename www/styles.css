@@ -67,8 +67,9 @@ body {
   height: 26px;
   border: 2px solid #fff;
   color: #fff;
-  font-weight: 700;
-  font-size: 18px;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.5px;
   display: grid;
   place-items: center;
   border-radius: 3px;

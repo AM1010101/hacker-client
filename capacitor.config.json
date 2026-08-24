@@ -1,6 +1,6 @@
 {
   "appId": "com.scratchpad.hackernews",
-  "appName": "Hacker News",
+  "appName": "Hacker Client",
   "webDir": "www",
   "server": {
     "iosScheme": "https"
