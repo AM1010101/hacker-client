@@ -11,6 +11,12 @@ const state = {
   stories: {},
 };
 
+// Per-tab memory: leaving a feed remembers its loaded ids, how many were paged
+// in, and the scroll position, so switching back lands you exactly where you
+// were (re-rendered from the story cache above — no network). Pull-to-refresh
+// and the retry button clear a feed's entry so it reloads fresh.
+const feedCache = {};
+
 // ---- Bookmarks (persisted full story objects) ----
 function loadBookmarks() {
   try {
@@ -475,7 +481,37 @@ function renderSaved() {
   listEl.innerHTML = saved.map((s, i) => renderStory(s, i + 1)).join("");
 }
 
+// Remember the current feed's position before navigating away from it.
+function cacheCurrentFeed() {
+  if (state.feed === "saved") return; // Saved is always rebuilt from bookmarks.
+  feedCache[state.feed] = {
+    ids: state.ids,
+    shown: state.shown,
+    scrollY: window.scrollY,
+  };
+}
+
+// Re-render a previously-visited feed from memory and restore its scroll.
+async function restoreFeed(feed, cache) {
+  state.feed = feed;
+  state.ids = cache.ids;
+  state.shown = 0;
+  state.loading = false;
+  loadMoreEl.hidden = true;
+
+  const slice = cache.ids.slice(0, cache.shown);
+  const stories = await Promise.all(slice.map((id) => fetchStory(id)));
+  if (state.feed !== feed) return; // user switched again mid-restore
+  listEl.innerHTML = stories.map((s, i) => renderStory(s, i + 1)).join("");
+  state.shown = slice.length;
+  loadMoreEl.hidden = state.shown >= state.ids.length;
+  requestAnimationFrame(() => {
+    if (state.feed === feed) window.scrollTo({ top: cache.scrollY });
+  });
+}
+
 async function loadFeed(feed) {
+  delete feedCache[feed]; // a fresh load supersedes any remembered position
   state.feed = feed;
   state.shown = 0;
   state.ids = [];
@@ -630,11 +666,23 @@ listEl.addEventListener("click", onStoryContainerClick);
 // Tabs
 document.getElementById("tabs").addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
-  if (!tab || tab.classList.contains("active")) return;
+  if (!tab) return;
+  // Tapping the already-active tab jumps back to the top.
+  if (tab.classList.contains("active")) {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  cacheCurrentFeed(); // remember where we were before leaving
   document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
   tab.classList.add("active");
-  window.scrollTo({ top: 0 });
-  loadFeed(tab.dataset.feed);
+  const feed = tab.dataset.feed;
+  const cached = feed !== "saved" && feedCache[feed];
+  if (cached) {
+    restoreFeed(feed, cached);
+  } else {
+    window.scrollTo({ top: 0 });
+    loadFeed(feed);
+  }
 });
 
 loadMoreEl.addEventListener("click", renderMore);
