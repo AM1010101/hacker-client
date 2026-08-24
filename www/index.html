@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Hacker News</title>
+  <script>
+    // Apply saved theme before first paint to avoid a flash.
+    try {
+      var t = localStorage.getItem("hn_theme");
+      if (t === "light" || t === "dark")
+        document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- List screen -->
+  <header class="app-header" id="main-header">
+    <div class="header-inner">
+      <div class="logo">Y</div>
+      <h1>Hacker News</h1>
+      <button id="search-btn" class="icon-btn" aria-label="Search">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+      </button>
+      <button id="submit-btn" class="icon-btn" aria-label="New submission">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="settings-btn" class="icon-btn" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-feed="topstories">Top</button>
+      <button class="tab" data-feed="newstories">New</button>
+      <button class="tab" data-feed="beststories">Best</button>
+      <button class="tab" data-feed="askstories">Ask</button>
+      <button class="tab" data-feed="showstories">Show</button>
+      <button class="tab" data-feed="saved">★ Saved</button>
+    </nav>
+  </header>
+
+  <main id="list" class="story-list"></main>
+  <button id="load-more" class="load-more" hidden>Load more</button>
+
+  <!-- Comments screen -->
+  <div id="comments-screen" class="screen" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <button id="back-btn" class="icon-btn back-btn" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Stories</span>
+        </button>
+        <h1>Comments</h1>
+        <button id="detail-bookmark" class="icon-btn" aria-label="Bookmark"></button>
+      </div>
+    </header>
+    <div id="comments-story" class="comments-story"></div>
+    <div id="comments-tree" class="comments-tree"></div>
+  </div>
+
+  <!-- Account / sign-in screen -->
+  <div id="auth-screen" class="screen" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <button id="auth-back" class="icon-btn back-btn" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Back</span>
+        </button>
+        <h1 id="auth-title">Account</h1>
+        <span class="icon-btn" aria-hidden="true" style="opacity:0"></span>
+      </div>
+    </header>
+    <div id="auth-body" class="auth-body"></div>
+  </div>
+
+  <!-- New submission screen -->
+  <div id="submit-screen" class="screen" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <button id="submit-back" class="icon-btn back-btn" aria-label="Cancel">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Cancel</span>
+        </button>
+        <h1>New submission</h1>
+        <span class="icon-btn" aria-hidden="true" style="opacity:0"></span>
+      </div>
+    </header>
+    <div class="auth-body">
+      <label for="sub-title">Title</label>
+      <input id="sub-title" type="text" autocapitalize="sentences" />
+      <label for="sub-url">URL <span class="opt">(optional)</span></label>
+      <input id="sub-url" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://" />
+      <label for="sub-text">Text <span class="opt">(optional)</span></label>
+      <textarea id="sub-text" rows="5"></textarea>
+      <div id="sub-error" class="auth-error" hidden></div>
+      <button class="btn-primary" id="sub-send">Submit</button>
+      <p class="auth-note">Posts to your Hacker News account. Leave URL blank for a text/Ask HN post. If both URL and text are filled, HN uses the URL.</p>
+    </div>
+  </div>
+
+  <!-- Search screen -->
+  <div id="search-screen" class="screen" hidden>
+    <header class="app-header">
+      <div class="header-inner search-bar">
+        <button id="search-back" class="icon-btn back-btn" aria-label="Close search">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <input id="search-input" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="Search stories…" />
+      </div>
+    </header>
+    <div id="search-status" class="search-status"></div>
+    <div id="search-results" class="story-list"></div>
+  </div>
+
+  <!-- Settings screen -->
+  <div id="settings-screen" class="screen" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <button id="settings-back" class="icon-btn back-btn" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Back</span>
+        </button>
+        <h1>Settings</h1>
+        <span class="icon-btn" aria-hidden="true" style="opacity:0"></span>
+      </div>
+    </header>
+    <div class="settings-body">
+      <section class="settings-group">
+        <h2 class="settings-label">Account</h2>
+        <div id="settings-account" class="settings-account"></div>
+      </section>
+
+      <section class="settings-group">
+        <h2 class="settings-label">Appearance</h2>
+        <div class="seg" id="theme-seg">
+          <button data-theme-choice="system">System</button>
+          <button data-theme-choice="light">Light</button>
+          <button data-theme-choice="dark">Dark</button>
+        </div>
+      </section>
+
+      <section class="settings-group">
+        <h2 class="settings-label">Feeds</h2>
+        <div class="settings-card settings-feeds">
+          <label class="settings-row"><span>New</span><span class="switch"><input type="checkbox" data-feed-toggle="newstories" /><span class="track"></span></span></label>
+          <label class="settings-row"><span>Best</span><span class="switch"><input type="checkbox" data-feed-toggle="beststories" /><span class="track"></span></span></label>
+          <label class="settings-row"><span>Ask</span><span class="switch"><input type="checkbox" data-feed-toggle="askstories" /><span class="track"></span></span></label>
+          <label class="settings-row"><span>Show</span><span class="switch"><input type="checkbox" data-feed-toggle="showstories" /><span class="track"></span></span></label>
+        </div>
+        <p class="settings-hint">Top and ★ Saved are always shown.</p>
+      </section>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

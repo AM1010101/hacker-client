@@ -1,0 +1,16 @@
+{
+  "appId": "com.scratchpad.hackernews",
+  "appName": "Hacker News",
+  "webDir": "www",
+  "server": {
+    "iosScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "CapacitorCookies": {
+      "enabled": true
+    }
+  }
+}
