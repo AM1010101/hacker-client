@@ -1,6 +1,7 @@
 const API = "https://hacker-news.firebaseio.com/v0";
 const PAGE_SIZE = 20;
 const BOOKMARK_KEY = "hn_bookmarks";
+const OFFLINE_FEED = "offline"; // the ✈ tab's pseudo-feed
 
 const state = {
   feed: "topstories",
@@ -70,6 +71,8 @@ const OPTIONAL_FEEDS = [
   { feed: "beststories", label: "Best" },
   { feed: "askstories", label: "Ask" },
   { feed: "showstories", label: "Show" },
+  { feed: "saved", label: "★ Saved" },
+  { feed: "offline", label: "✈️ Offline" },
 ];
 function loadFeedPrefs() {
   let saved = {};
@@ -81,11 +84,24 @@ function loadFeedPrefs() {
 let feedPrefs = loadFeedPrefs();
 const saveFeedPrefs = () => localStorage.setItem(FEEDS_KEY, JSON.stringify(feedPrefs));
 
+// ---- Link opening preference ----
+// "reader" (default) opens the distraction-free reader when a story is tapped;
+// "original" jumps straight to the source page. Either way the reader keeps an
+// "Open original" link and the comments screen keeps a "Read article" button,
+// so both destinations are always one tap away.
+const OPEN_MODE_KEY = "hn_open_mode";
+function loadOpenMode() {
+  return localStorage.getItem(OPEN_MODE_KEY) === "original" ? "original" : "reader";
+}
+let openMode = loadOpenMode();
+const saveOpenMode = () => localStorage.setItem(OPEN_MODE_KEY, openMode);
+
 // ---- DOM ----
 const listEl = document.getElementById("list");
 const loadMoreEl = document.getElementById("load-more");
 const mainHeader = document.getElementById("main-header");
 const commentsScreen = document.getElementById("comments-screen");
+const readerScreen = document.getElementById("reader-screen");
 const commentsStoryEl = document.getElementById("comments-story");
 const commentsTreeEl = document.getElementById("comments-tree");
 const detailBookmarkBtn = document.getElementById("detail-bookmark");
@@ -107,7 +123,7 @@ function closeOverlay(screen) {
   screen.hidden = true;
   if (
     commentsScreen.hidden && authScreen.hidden && submitScreen.hidden &&
-    settingsScreen.hidden && searchScreen.hidden
+    settingsScreen.hidden && searchScreen.hidden && readerScreen.hidden
   ) {
     mainHeader.style.display = "";
     document.body.style.overflow = "";
@@ -149,7 +165,20 @@ async function fetchJson(url) {
   return res.json();
 }
 
+// True while the ✈ (offline) tab is the active feed. Comment/reader overlays
+// opened on top of it keep state.feed === OFFLINE_FEED, so this stays true and
+// their reads are served from the local snapshot instead of the network.
+const isOfflineCtx = () => state.feed === OFFLINE_FEED;
+
+// Fetch one HN item (story OR comment) by id. In the offline tab this reads the
+// downloaded snapshot from IndexedDB and never touches the network.
+async function fetchItem(id) {
+  if (isOfflineCtx()) return offlineGetItem(id);
+  return fetchJson(`${API}/item/${id}.json`);
+}
+
 async function fetchStory(id) {
+  if (isOfflineCtx()) return offlineGetItem(id);
   if (state.stories[id]) return state.stories[id];
   if (bookmarks[id]) return bookmarks[id];
   const s = await fetchJson(`${API}/item/${id}.json`);
@@ -233,9 +262,11 @@ async function logout() {
   localStorage.removeItem("hn_user");
 }
 
-// Upvote a story: scrape its one-time vote token from the item page, then cast.
-// HN encodes the token in the up-arrow link as vote?id=ID&how=up&auth=TOKEN.
-async function upvoteStory(id) {
+// Upvote any item (story or comment): scrape its one-time vote token from the
+// item page, then cast. HN encodes the token in the up-arrow link as
+// vote?id=ID&how=up&auth=TOKEN — and /item?id=<commentId> renders that comment
+// at the top with its own arrow, so the same scrape works for comments too.
+async function upvoteItem(id) {
   const html = await hnGet(`/item?id=${id}`);
   // Already upvoted → the subline carries an "unvote" link.
   if (new RegExp(`unvote\\?id=${id}\\b`).test(html)) return "already";
@@ -385,7 +416,7 @@ async function handleVote(id, btn, scoreScope) {
   if (btn.classList.contains("voted") || btn.classList.contains("voting")) return;
   btn.classList.add("voting");
   try {
-    const result = await upvoteStory(id);
+    const result = await upvoteItem(id);
     markVoted(id);
     btn.classList.add("voted");
     if (result === "ok" && scoreScope) {
@@ -483,7 +514,8 @@ function renderSaved() {
 
 // Remember the current feed's position before navigating away from it.
 function cacheCurrentFeed() {
-  if (state.feed === "saved") return; // Saved is always rebuilt from bookmarks.
+  // Saved and ✈ Offline are always rebuilt from local storage.
+  if (state.feed === "saved" || state.feed === OFFLINE_FEED) return;
   feedCache[state.feed] = {
     ids: state.ids,
     shown: state.shown,
@@ -513,12 +545,17 @@ async function restoreFeed(feed, cache) {
 async function loadFeed(feed) {
   delete feedCache[feed]; // a fresh load supersedes any remembered position
   state.feed = feed;
+  if (feed !== "saved" && feed !== OFFLINE_FEED) lastRealFeed = feed;
   state.shown = 0;
   state.ids = [];
   state.loading = false;
 
   if (feed === "saved") {
     renderSaved();
+    return;
+  }
+  if (feed === OFFLINE_FEED) {
+    renderOffline();
     return;
   }
 
@@ -543,6 +580,69 @@ function updateDetailBookmark() {
   detailBookmarkBtn.classList.toggle("saved-detail", saved);
 }
 
+// Open the native share sheet (Web Share API works in the iOS WKWebView),
+// falling back to copying `copyText` if sharing isn't available or fails.
+async function runShare(shareData, copyText) {
+  if (navigator.share) {
+    try {
+      await navigator.share(shareData);
+      return;
+    } catch (e) {
+      // User dismissed the sheet — not an error, just stop.
+      if (e && e.name === "AbortError") return;
+      // Anything else: fall through to the clipboard fallback.
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(copyText);
+    toast("Link copied");
+  } catch {
+    toast("Couldn't share this link.");
+  }
+}
+
+// Share from the HN comments screen: the original article link on top with the
+// HN discussion link under it, so both travel together.
+async function shareDiscussion(story) {
+  if (!story) return;
+  const hnUrl = `${HN}/item?id=${story.id}`;
+  const title = story.title || "Hacker News";
+  const lines = [title];
+  if (story.url) lines.push(story.url);
+  lines.push(`Comments: ${hnUrl}`);
+  const text = lines.join("\n");
+  await runShare({ title, text }, text);
+}
+
+// Share from the reader: the original article link (falls back to the HN item
+// link for text/Ask posts that have no external URL).
+async function shareArticle(story) {
+  if (!story) return;
+  const url = story.url || `${HN}/item?id=${story.id}`;
+  await runShare({ title: story.title || "Article", url }, url);
+}
+
+// Copy the reader article's plain text (title + body) to the clipboard.
+async function copyReaderText() {
+  const root = document.getElementById("reader-body");
+  const titleEl = root.querySelector(".reader-title");
+  const contentEl = root.querySelector(".reader-content");
+  const parts = [];
+  if (titleEl) parts.push(titleEl.innerText.trim());
+  if (contentEl) parts.push(contentEl.innerText.trim());
+  const text = parts.filter(Boolean).join("\n\n").trim();
+  if (!text) {
+    toast("Nothing to copy yet.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Article copied");
+  } catch {
+    toast("Couldn't copy the article.");
+  }
+}
+
 function openComments(story) {
   if (!story) return;
   currentStory = story;
@@ -561,8 +661,8 @@ function openComments(story) {
       <span>${commentCount} comments</span>
     </div>
     ${story.text ? `<div class="self-text">${story.text}</div>` : ""}
-    ${story.url ? `<a class="open-link" data-open href="${story.url}">Open article ↗</a>` : ""}
-    ${isLoggedIn() ? composerHtml(story.id, false, "Add a comment…") : ""}
+    ${story.url ? `<button class="open-link" data-open-reader>📖 Read article</button>` : ""}
+    ${isLoggedIn() && !isOfflineCtx() ? composerHtml(story.id, false, "Add a comment…") : ""}
   `;
   commentsTreeEl.innerHTML = (story.kids && story.kids.length)
     ? `<div class="c-loading">Loading comments…</div>`
@@ -573,7 +673,52 @@ function openComments(story) {
 
   if (story.kids && story.kids.length) {
     commentsTreeEl.innerHTML = "";
-    story.kids.forEach((id) => renderComment(id, commentsTreeEl));
+    if (isOfflineCtx()) {
+      renderOfflineCommentTree(story);
+    } else {
+      story.kids.forEach((id) => renderComment(id, commentsTreeEl));
+    }
+  }
+}
+
+// Render a story's comment thread from the offline store. Comments download
+// last, so a thread may be empty or partial while a download is still running
+// (or after an interrupted one). Rather than live-streaming into the open
+// thread — which would fight the user's scroll — we render what's saved now
+// and offer a manual Refresh that re-pulls newly-arrived replies from IndexedDB.
+async function renderOfflineCommentTree(story) {
+  const pending = !!downloadJob || (offlineMeta && offlineMeta.complete === false);
+  const refreshTree = () => { if (currentStory) renderOfflineCommentTree(currentStory); };
+
+  commentsTreeEl.innerHTML = pending
+    ? `<div class="c-refresh-bar">
+         <button class="btn-secondary sm" id="c-refresh">🔄 Refresh comments</button>
+         <span class="c-refresh-note">${downloadJob ? "Comments are still downloading…" : "Some replies may still be missing."}</span>
+       </div>`
+    : "";
+  const btn = document.getElementById("c-refresh");
+  if (btn) btn.addEventListener("click", refreshTree);
+
+  // Comments append after the refresh bar, so the bar stays pinned at the top.
+  const rendered = story.kids.map((id) => renderComment(id, commentsTreeEl));
+  await Promise.all(rendered);
+  if (state.feed !== OFFLINE_FEED) return;
+
+  // Nothing beyond the (optional) refresh bar means no top-level comment
+  // resolved from the store yet — show a clear empty state instead of a blank.
+  const hasComments = Array.from(commentsTreeEl.children).some((el) =>
+    el.classList.contains("comment")
+  );
+  if (!hasComments) {
+    if (pending) {
+      commentsTreeEl.innerHTML =
+        `<div class="c-loading">Comments are still downloading… <button class="btn-secondary sm" id="c-refresh2">Refresh</button></div>`;
+      const b2 = document.getElementById("c-refresh2");
+      if (b2) b2.addEventListener("click", refreshTree);
+    } else {
+      commentsTreeEl.innerHTML =
+        `<div class="c-loading">Comments weren't saved for this story.</div>`;
+    }
   }
 }
 
@@ -590,7 +735,7 @@ async function renderComment(id, container) {
 
   let c;
   try {
-    c = await fetchJson(`${API}/item/${id}.json`);
+    c = await fetchItem(id);
   } catch {
     node.remove();
     return;
@@ -610,7 +755,8 @@ async function renderComment(id, container) {
     </div>
     <div class="c-text">${deleted ? "<em>[deleted]</em>" : c.text}</div>
     <div class="c-actions">
-      ${isLoggedIn() && !deleted ? `<button class="c-reply" data-reply-to="${id}">↳ reply</button>` : ""}
+      ${isLoggedIn() && !deleted && !isOfflineCtx() ? voteButton(id, hasVoted(id)) : ""}
+      ${isLoggedIn() && !deleted && !isOfflineCtx() ? `<button class="c-reply" data-reply-to="${id}">↳ reply</button>` : ""}
       ${kidCount ? `<button class="c-toggle" data-loaded="0">▶ ${kidCount} repl${kidCount > 1 ? "ies" : "y"}</button>` : ""}
     </div>
     <div class="c-kids"></div>
@@ -659,7 +805,17 @@ async function onStoryContainerClick(e) {
   }
 
   const article = e.target.closest(".story");
-  if (article) openUrl(article.dataset.url);
+  if (article) {
+    // Tapping a story opens the reader by default (with an "open original" link
+    // at the top), or the original page if the user prefers. Text/Ask posts have
+    // no linked article, so those go straight to comments. In the offline tab the
+    // original isn't reachable, so always use the saved reader view.
+    const story = await fetchStory(Number(article.dataset.id));
+    if (story && story.url) {
+      if (openMode === "original" && !isOfflineCtx()) openUrl(story.url);
+      else openReader(story);
+    } else openComments(story);
+  }
 }
 listEl.addEventListener("click", onStoryContainerClick);
 
@@ -676,7 +832,11 @@ document.getElementById("tabs").addEventListener("click", (e) => {
   document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
   tab.classList.add("active");
   const feed = tab.dataset.feed;
-  const cached = feed !== "saved" && feedCache[feed];
+  // The ✈ tab is the offline surface; the body flag hides live-only affordances
+  // (upvote, reply, compose) across the list and any overlay opened from it.
+  document.body.classList.toggle("is-offline", feed === OFFLINE_FEED);
+  if (feed !== OFFLINE_FEED) listEl.classList.remove("offline-list");
+  const cached = feed !== "saved" && feed !== OFFLINE_FEED && feedCache[feed];
   if (cached) {
     restoreFeed(feed, cached);
   } else {
@@ -694,6 +854,10 @@ detailBookmarkBtn.addEventListener("click", () => {
   if (!currentStory) return;
   toggleBookmark(currentStory);
   updateDetailBookmark();
+});
+
+document.getElementById("detail-share").addEventListener("click", () => {
+  shareDiscussion(currentStory);
 });
 
 commentsStoryEl.addEventListener("click", (e) => {
@@ -716,6 +880,10 @@ commentsStoryEl.addEventListener("click", (e) => {
     });
     return;
   }
+  if (e.target.closest("[data-open-reader]")) {
+    if (currentStory) openReader(currentStory);
+    return;
+  }
   const link = e.target.closest("[data-open], a[href]");
   if (link) {
     e.preventDefault();
@@ -730,6 +898,14 @@ commentsTreeEl.addEventListener("click", (e) => {
   if (link) {
     e.preventDefault();
     openUrl(link.getAttribute("href"));
+    return;
+  }
+
+  // Upvote a comment. HN hides comment scores from non-authors, so there's no
+  // number to bump — pass a null scope and just let the arrow turn "voted".
+  const voteBtn = e.target.closest("[data-vote]");
+  if (voteBtn) {
+    handleVote(Number(voteBtn.dataset.id), voteBtn, null);
     return;
   }
 
@@ -943,7 +1119,7 @@ subSend.addEventListener("click", async () => {
 
   const onList = () =>
     commentsScreen.hidden && authScreen.hidden && submitScreen.hidden &&
-    settingsScreen.hidden && searchScreen.hidden;
+    settingsScreen.hidden && searchScreen.hidden && readerScreen.hidden;
   const canPull = () =>
     onList() && !ptr.classList.contains("refreshing") && window.scrollY <= 0;
   const headerBottom = () => mainHeader.getBoundingClientRect().bottom;
@@ -1038,6 +1214,12 @@ function renderFeedToggles() {
   });
 }
 
+function renderOpenModeSeg() {
+  document.querySelectorAll("#openmode-seg [data-openmode-choice]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.openmodeChoice === openMode);
+  });
+}
+
 // Show/hide the optional feed tabs; fall back to Top if the active feed is hidden.
 function applyFeedVisibility() {
   OPTIONAL_FEEDS.forEach(({ feed }) => {
@@ -1056,6 +1238,7 @@ function applyFeedVisibility() {
 function openSettings() {
   renderSettingsAccount();
   renderThemeSeg();
+  renderOpenModeSeg();
   renderFeedToggles();
   openOverlay(settingsScreen);
 }
@@ -1068,6 +1251,14 @@ document.getElementById("theme-seg").addEventListener("click", (e) => {
   if (!b) return;
   setTheme(b.dataset.themeChoice);
   renderThemeSeg();
+});
+
+document.getElementById("openmode-seg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-openmode-choice]");
+  if (!b) return;
+  openMode = b.dataset.openmodeChoice === "original" ? "original" : "reader";
+  saveOpenMode();
+  renderOpenModeSeg();
 });
 
 document.querySelector(".settings-feeds").addEventListener("change", (e) => {
@@ -1159,6 +1350,826 @@ searchInput.addEventListener("keydown", (e) => {
 });
 searchBtn.addEventListener("click", openSearch);
 document.getElementById("search-back").addEventListener("click", closeSearch);
+
+// ==========================================================================
+// Offline / ✈ Airplane tab
+// Download a snapshot (stories + full comment trees + reader-mode articles with
+// images) into IndexedDB, then read it back with no connection. The ✈ tab is
+// the offline surface: while it's active, item reads are served from the
+// snapshot (see fetchItem / fetchStory) so everything works with the radio off.
+// ==========================================================================
+const MAX_IMAGES_PER_ARTICLE = 12;
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // skip images larger than this
+const FEED_LABELS = {
+  topstories: "Top", newstories: "New", beststories: "Best",
+  askstories: "Ask", showstories: "Show",
+};
+// The last real story feed viewed — the default source for a download when the
+// user triggers it from the ✈ tab itself (whose own "feed" is the snapshot).
+let lastRealFeed = "topstories";
+let offlineMeta = null;
+let currentReaderUrl = null;
+let currentReaderStory = null;
+const readerObjectUrls = [];
+// Session cache of live-extracted articles (id -> {title, byline, html} | {failed})
+// so re-opening a reader is instant. Kept in memory only — the offline snapshot
+// store is managed separately by the download flow.
+const liveArticleCache = new Map();
+// Increments each time a reader opens; a slow live fetch checks this before
+// painting so a stale response can't overwrite a reader the user has moved on from.
+let readerToken = 0;
+
+// ---- IndexedDB wrapper ----
+let _dbPromise;
+function openDB() {
+  if (_dbPromise) return _dbPromise;
+  _dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open("hn_offline", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("items")) db.createObjectStore("items", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("articles")) db.createObjectStore("articles", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("assets")) db.createObjectStore("assets", { keyPath: "url" });
+      if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: "key" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return _dbPromise;
+}
+function idbReq(req) {
+  return new Promise((res, rej) => {
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+}
+async function idbGet(store, key) {
+  const db = await openDB();
+  return idbReq(db.transaction(store, "readonly").objectStore(store).get(key));
+}
+async function idbPut(store, value) {
+  const db = await openDB();
+  const tx = db.transaction(store, "readwrite");
+  tx.objectStore(store).put(value);
+  return new Promise((res, rej) => {
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function idbClearAll() {
+  const db = await openDB();
+  const names = ["items", "articles", "assets", "meta"];
+  const tx = db.transaction(names, "readwrite");
+  names.forEach((n) => tx.objectStore(n).clear());
+  return new Promise((res, rej) => {
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function offlineGetItem(id) {
+  try {
+    return (await idbGet("items", Number(id))) || null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- Formatting helpers ----
+function formatBytes(n) {
+  if (!n) return "0 KB";
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+function formatWhen(d) {
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function currentDownloadFeed() {
+  const feed = lastRealFeed in FEED_LABELS ? lastRealFeed : "topstories";
+  return { feed, label: FEED_LABELS[feed] };
+}
+
+// ---- ✈ tab rendering ----
+async function renderOffline() {
+  loadMoreEl.hidden = true;
+  listEl.classList.add("offline-list");
+  offlineMeta = await idbGet("meta", "snapshot").catch(() => null);
+  if (state.feed !== OFFLINE_FEED) return; // switched away while awaiting
+  const downloading = !!downloadJob;
+  if (!offlineMeta) {
+    // A download that hasn't committed its first story yet — keep the
+    // full-screen progress view; otherwise the empty-state setup panel.
+    if (downloading) renderDownloadProgress();
+    else renderOfflinePanel();
+    return;
+  }
+  const stories = await Promise.all(offlineMeta.order.map((id) => offlineGetItem(id)));
+  if (state.feed !== OFFLINE_FEED) return;
+  listEl.innerHTML =
+    (downloading ? offlineLiveBanner(downloadProg) : offlineStatusStrip(offlineMeta)) +
+    stories.filter(Boolean).map((s, i) => renderStory(s, i + 1)).join("");
+  if (downloading) wireLiveBanner();
+  else wireOfflineStrip();
+}
+
+// Banner shown at the top of the readable list while a download is in flight:
+// live counts (updated in place by updateDownloadProgress) plus Cancel. It
+// deliberately hides Update/Delete — running those against a store that's being
+// written would race — and replaces the misleading "interrupted" warning.
+function offlineLiveBanner(prog) {
+  return `
+    <div class="offline-strip downloading">
+      <div class="offline-strip-info">
+        <div class="offline-strip-title"><strong>⬇ Downloading…</strong> — you can read what's saved so far</div>
+        <div class="offline-strip-sub" id="dl-live-text">${liveStatsText(prog)}</div>
+      </div>
+      <div class="offline-strip-actions">
+        <button class="btn-secondary sm danger" id="dl-live-cancel">Cancel</button>
+      </div>
+    </div>`;
+}
+
+function wireLiveBanner() {
+  const c = document.getElementById("dl-live-cancel");
+  if (c) c.addEventListener("click", () => {
+    if (downloadJob) downloadJob.aborted = true;
+    c.disabled = true;
+    c.textContent = "Cancelling…";
+  });
+}
+
+function offlineStatusStrip(meta) {
+  const incomplete = meta.complete === false;
+  const articles = meta.articlesTotal
+    ? `${meta.articles}/${meta.articlesTotal} articles`
+    : `${meta.articles} articles`;
+  return `
+    <div class="offline-strip${incomplete ? " incomplete" : ""}">
+      <div class="offline-strip-info">
+        <div class="offline-strip-title"><strong>${meta.count} stories</strong> · ${formatBytes(meta.bytes)}${incomplete ? ' · <span class="offline-badge">partial</span>' : ""}</div>
+        <div class="offline-strip-sub">${meta.comments.toLocaleString()} comments · ${articles} · saved ${formatWhen(new Date(meta.ts))}</div>
+        ${incomplete ? `<div class="offline-strip-warn">Download was interrupted — saved stories and articles work offline; some comment threads may be missing. Tap Update to re-download and finish.</div>` : ""}
+      </div>
+      <div class="offline-strip-actions">
+        <button class="btn-secondary sm" id="offline-update">Update</button>
+        <button class="btn-secondary sm danger" id="offline-delete">Delete</button>
+      </div>
+    </div>`;
+}
+
+function wireOfflineStrip() {
+  const upd = document.getElementById("offline-update");
+  const del = document.getElementById("offline-delete");
+  if (upd) upd.addEventListener("click", () => renderOfflinePanel(offlineMeta ? offlineMeta.count : 50));
+  if (del) del.addEventListener("click", async () => {
+    del.disabled = true;
+    del.textContent = "Deleting…";
+    await idbClearAll().catch(() => {});
+    offlineMeta = null;
+    if (state.feed === OFFLINE_FEED) renderOffline();
+    toast("Offline snapshot deleted.");
+  });
+}
+
+function renderOfflinePanel(prefillCount) {
+  const feed = currentDownloadFeed();
+  const count = prefillCount || 50;
+  listEl.innerHTML = `
+    <div class="offline-panel">
+      <div class="offline-hero">✈️</div>
+      <h2 class="offline-h2">Read offline on the plane</h2>
+      <p class="offline-sub">Download stories, their full comment threads, and article text with images — then read it all with no connection.</p>
+      <div class="offline-field">
+        <div class="offline-flabel">How many stories</div>
+        <div class="seg" id="offline-count">
+          ${[20, 50, 100, 200].map((n) => `<button data-count="${n}" class="${n === count ? "active" : ""}">${n}</button>`).join("")}
+        </div>
+      </div>
+      <label class="settings-row offline-bm-row">
+        <span>Include my bookmarks</span>
+        <span class="switch"><input type="checkbox" id="offline-bm" checked /><span class="track"></span></span>
+      </label>
+      <p class="offline-src">From <strong>${escapeHtml(feed.label)}</strong> · large downloads can take a few minutes — do it on wi-fi before you fly.</p>
+      <button class="btn-primary" id="offline-start">Download for offline</button>
+    </div>`;
+
+  let selected = count;
+  document.getElementById("offline-count").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-count]");
+    if (!b) return;
+    selected = Number(b.dataset.count);
+    document.querySelectorAll("#offline-count [data-count]").forEach((x) =>
+      x.classList.toggle("active", x === b)
+    );
+  });
+  document.getElementById("offline-start").addEventListener("click", () => {
+    const includeBookmarks = document.getElementById("offline-bm").checked;
+    startDownload(selected, includeBookmarks);
+  });
+}
+
+// ---- Download progress UI ----
+let downloadJob = null;
+let downloadProg = null; // live progress snapshot for the in-list banner
+
+// One-line summary of live download progress, shown in the banner over the
+// readable list once we've flipped away from the full-screen progress view.
+// "X / Y comments" — the estimate (sum of descendants) is approximate and the
+// live crawl can exceed it, so never show a denominator below the live count.
+function commentCountText(prog) {
+  const n = prog.comments.toLocaleString();
+  if (!prog.commentsTotal) return `${n} comments`;
+  const total = Math.max(prog.commentsTotal, prog.comments).toLocaleString();
+  return `${n} / ${total} comments`;
+}
+
+function liveStatsText(prog) {
+  if (!prog) return "Starting…";
+  const parts = [`${prog.stories} stories`];
+  if (prog.articlesTotal) parts.push(`${prog.articles}/${prog.articlesTotal} articles`);
+  parts.push(commentCountText(prog));
+  return `${prog.phase} · ${parts.join(" · ")}`;
+}
+
+function renderDownloadProgress() {
+  listEl.innerHTML = `
+    <div class="offline-panel">
+      <div class="offline-hero">⬇️</div>
+      <h2 class="offline-h2">Downloading…</h2>
+      <div class="dl-phase" id="dl-phase">Preparing…</div>
+      <div class="dl-bar"><div class="dl-bar-fill" id="dl-fill" style="width:0%"></div></div>
+      <div class="dl-stats" id="dl-stats"></div>
+      <button class="btn-secondary" id="dl-cancel">Cancel</button>
+    </div>`;
+  document.getElementById("dl-cancel").addEventListener("click", () => {
+    if (downloadJob) downloadJob.aborted = true;
+    const c = document.getElementById("dl-cancel");
+    if (c) { c.disabled = true; c.textContent = "Cancelling…"; }
+  });
+}
+
+function updateDownloadProgress(prog) {
+  if (state.feed !== OFFLINE_FEED) return;
+  // Full-screen progress view (shown during the initial stories phase).
+  const phaseEl = document.getElementById("dl-phase");
+  if (phaseEl) {
+    const fillEl = document.getElementById("dl-fill");
+    const statsEl = document.getElementById("dl-stats");
+    phaseEl.textContent = prog.phase;
+    const pct = prog.total ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : 0;
+    fillEl.style.width = pct + "%";
+    statsEl.innerHTML = `
+      <span>${prog.stories}/${prog.storiesTotal} stories</span>
+      <span>${commentCountText(prog)}</span>
+      <span>${prog.articles}/${prog.articlesTotal} articles</span>
+      <span>${prog.images} images · ${formatBytes(prog.bytes)}</span>`;
+  }
+  // Live banner over the readable list (shown once we've flipped to it). A
+  // single textContent write per checkpoint — the list itself is never rebuilt.
+  const liveEl = document.getElementById("dl-live-text");
+  if (liveEl) liveEl.textContent = liveStatsText(prog);
+}
+
+// ---- Concurrency helpers ----
+async function runPool(items, worker, concurrency) {
+  let i = 0;
+  const n = Math.min(concurrency, items.length);
+  const runners = Array.from({ length: n }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+}
+
+// Crawl HN items breadth-first with bounded concurrency. Seeds are story ids;
+// onItem returns an item's kid ids, which get enqueued — so one crawl walks
+// every story AND its entire comment subtree.
+async function crawlItems(seedIds, { concurrency, onItem, shouldStop }) {
+  const queue = seedIds.slice();
+  let active = 0;
+  return new Promise((resolve) => {
+    const pump = () => {
+      if (shouldStop()) {
+        if (active === 0) resolve();
+        return;
+      }
+      while (active < concurrency && queue.length) {
+        const id = queue.shift();
+        active++;
+        fetchJson(`${API}/item/${id}.json`)
+          .then(async (item) => {
+            if (item && !shouldStop()) {
+              const kids = await onItem(item);
+              if (kids) for (const k of kids) queue.push(k);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            active--;
+            if (queue.length === 0 && active === 0) resolve();
+            else pump();
+          });
+      }
+      if (queue.length === 0 && active === 0) resolve();
+    };
+    pump();
+  });
+}
+
+// ---- The download job ----
+async function startDownload(count, includeBookmarks) {
+  const feed = currentDownloadFeed();
+  const job = { aborted: false };
+  downloadJob = job;
+  renderDownloadProgress();
+
+  const prog = {
+    phase: "Preparing…", done: 0, total: 0,
+    stories: 0, storiesTotal: 0, comments: 0, commentsTotal: 0,
+    articles: 0, articlesTotal: 0, images: 0, bytes: 0,
+  };
+  downloadProg = prog; // exposed so the live banner can render on tab re-entry
+  const update = () => updateDownloadProgress(prog);
+  const stop = () => job.aborted;
+
+  try {
+    // 1. Resolve the set of story ids: top N of the feed ∪ bookmarks.
+    let ids = [];
+    try { ids = await fetchJson(`${API}/${feed.feed}.json`); } catch {}
+    ids = (ids || []).slice(0, count);
+    const seen = new Set(ids);
+    const bmIds = includeBookmarks
+      ? Object.keys(bookmarks).map(Number).filter((id) => !seen.has(id))
+      : [];
+    const order = ids.concat(bmIds);
+    if (!order.length) {
+      toast("Nothing to download — check your connection.");
+      renderOfflinePanel(count);
+      return;
+    }
+    prog.storiesTotal = order.length;
+    prog.total = order.length;
+
+    // Fresh snapshot each time (one snapshot at a time).
+    await idbClearAll();
+
+    const storedStories = new Set();
+    const stories = [];          // the story item objects (for kids + descendants)
+    const articleStories = [];
+
+    // Write the offline snapshot meta from whatever's been stored so far.
+    // Called at checkpoints throughout the download so an interrupted or
+    // cancelled run still leaves a usable (partial) copy — the feed list,
+    // comment threads, and any articles saved before the interruption all
+    // keep working — instead of the whole thing being discarded. `complete`
+    // marks whether the whole job finished.
+    const commitSnapshot = async (complete) => {
+      const finalOrder = order.filter((id) => storedStories.has(id));
+      if (!finalOrder.length) return;
+      offlineMeta = {
+        key: "snapshot",
+        feed: feed.feed, feedLabel: feed.label,
+        order: finalOrder,
+        count: finalOrder.length,
+        comments: prog.comments,
+        articles: prog.articles,
+        articlesTotal: prog.articlesTotal,
+        images: prog.images,
+        bytes: prog.bytes,
+        complete: !!complete,
+        ts: Date.now(),
+      };
+      await idbPut("meta", offlineMeta).catch(() => {});
+    };
+
+    // 2. Fetch the story items themselves — fast (just N items, no comment
+    //    crawl yet). This gives us each story's `kids` and `url` up front.
+    prog.phase = "Fetching stories…";
+    prog.done = 0;
+    prog.total = order.length;
+    update();
+    await runPool(order, async (id) => {
+      if (job.aborted) return;
+      const item = await fetchJson(`${API}/item/${id}.json`).catch(() => null);
+      if (!item) return;
+      await idbPut("items", item);
+      prog.bytes += JSON.stringify(item).length;
+      storedStories.add(item.id);
+      stories.push(item);
+      prog.stories++;
+      prog.done = prog.stories;
+      if (item.url) articleStories.push(item);
+      // Checkpoint after each story so a hard kill mid-phase is recoverable.
+      await commitSnapshot(false);
+      update();
+    }, 12);
+    if (job.aborted) {
+      await commitSnapshot(false);
+      finishDownload(job, count, storedStories.size > 0);
+      return;
+    }
+
+    // Stories are all in — flip from the full-screen progress view to the live
+    // list so the user can start reading while articles + comments stream in.
+    // From here we only tick the banner text; the list DOM is never rebuilt
+    // (that's what keeps scrolling smooth).
+    if (state.feed === OFFLINE_FEED) await renderOffline();
+
+    // 3. Fetch + extract each article (reader text + images) — the reading
+    //    content, saved before comments so an interruption keeps it.
+    prog.phase = "Saving articles…";
+    prog.articlesTotal = articleStories.length;
+    prog.done = 0;
+    prog.total = articleStories.length || 1;
+    update();
+    await commitSnapshot(false); // record articlesTotal now that it's known
+    await runPool(articleStories, async (story) => {
+      if (job.aborted) return;
+      const art = await buildArticle(story, prog, update, job);
+      await idbPut("articles", art).catch(() => {});
+      prog.articles++;
+      prog.done = prog.articles;
+      await commitSnapshot(false); // checkpoint each saved article
+      update();
+    }, 4);
+    if (job.aborted) {
+      await commitSnapshot(false);
+      finishDownload(job, count, true);
+      return;
+    }
+
+    // 4. Comments LAST — the slowest phase (thousands of items). Crawl each
+    //    story's whole reply tree, seeded from the kids gathered in step 2.
+    //    Because this runs last, an interruption here still leaves every
+    //    story and article usable offline; only some threads are missing.
+    prog.phase = "Fetching comments…";
+    const commentSeeds = [];
+    for (const s of stories) if (s.kids) commentSeeds.push(...s.kids);
+    prog.commentsTotal = stories.reduce((n, s) => n + (s.descendants || 0), 0);
+    prog.done = 0;
+    prog.total = prog.commentsTotal || 1;
+    update();
+    let lastCommitAt = 0;
+    await crawlItems(commentSeeds, {
+      concurrency: 12,
+      shouldStop: stop,
+      onItem: async (item) => {
+        await idbPut("items", item);
+        prog.bytes += JSON.stringify(item).length;
+        prog.comments++;
+        prog.done = prog.comments;
+        // Throttle snapshot writes across the (large) comment crawl.
+        if (prog.comments - lastCommitAt >= 100) {
+          lastCommitAt = prog.comments;
+          await commitSnapshot(false);
+        }
+        update();
+        return item.kids;
+      },
+    });
+    if (job.aborted) {
+      await commitSnapshot(false);
+      finishDownload(job, count, true);
+      return;
+    }
+
+    // 5. Commit the final, complete snapshot.
+    await commitSnapshot(true);
+    finishDownload(job, count, true);
+  } catch (e) {
+    toast("Download failed. Please try again.");
+    if (state.feed === OFFLINE_FEED) renderOfflinePanel(count);
+  }
+}
+
+function finishDownload(job, count, hasData) {
+  downloadJob = null;
+  downloadProg = null;
+  if (state.feed !== OFFLINE_FEED) return;
+  if (hasData) {
+    // Completed, or interrupted with a partial snapshot already committed —
+    // either way, show what we have.
+    toast(job.aborted ? "Saved what was downloaded so far." : "Saved for offline.");
+    renderOffline();
+  } else {
+    // Cancelled before any story was stored — nothing worth keeping.
+    idbClearAll().catch(() => {});
+    offlineMeta = null;
+    renderOfflinePanel(count);
+  }
+}
+
+// ---- Article extraction ----
+function extractArticle(html, url) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  // A <base> lets Readability absolutise the article's relative links + images.
+  const base = doc.createElement("base");
+  base.href = url;
+  (doc.head || doc.documentElement).prepend(base);
+  try {
+    return new Readability(doc, { charThreshold: 200 }).parse();
+  } catch {
+    return null;
+  }
+}
+
+async function buildArticle(story, prog, update, job) {
+  const rec = {
+    id: story.id, title: story.title || "", url: story.url,
+    byline: "", excerpt: "", html: "", failed: false,
+  };
+  try {
+    const res = await fetch(story.url, { headers: { Accept: "text/html" } });
+    const html = await res.text();
+    const parsed = extractArticle(html, story.url);
+    if (!parsed || !parsed.content) { rec.failed = true; return rec; }
+    rec.title = parsed.title || rec.title;
+    rec.byline = parsed.byline || "";
+    rec.excerpt = parsed.excerpt || "";
+    rec.html = await processArticleHtml(parsed.content, prog, update, job);
+    return rec;
+  } catch {
+    rec.failed = true;
+    return rec;
+  }
+}
+
+// Sanitise the extracted HTML and download its images into the assets store,
+// swapping each <img src> for a data-asset reference resolved at read time.
+// Pick the best real image URL. Lazy-loading markup often puts a blank/low-res
+// placeholder in src and the actual image in data-src or the srcset — prefer the
+// real one so we don't cache and render an empty placeholder box offline.
+// Lazy-loading sites (e.g. BBC) ship a no-script "grey-placeholder.png" <img>
+// alongside the real one. It's a valid PNG on an https URL, so it would be
+// cached and rendered as an empty grey box offline. Detect and drop these by
+// URL, class, or aria-label so only the real photo survives.
+function isJunkImageUrl(url) {
+  return /placeholder|\bspacer\b|blank\.(gif|png)|1x1\.|transparent\.(gif|png|webp)/i.test(
+    url || ""
+  );
+}
+
+function isPlaceholderImg(img, src) {
+  if (isJunkImageUrl(src)) return true;
+  const cls = (img.getAttribute("class") || "").toLowerCase();
+  const aria = (img.getAttribute("aria-label") || "").toLowerCase();
+  return (
+    /hide-when-no-script|no-?script|placeholder/.test(cls) ||
+    /image unavailable|placeholder/.test(aria)
+  );
+}
+
+function pickImageSrc(img) {
+  const direct = [
+    img.getAttribute("data-src"),
+    img.getAttribute("data-original"),
+    img.getAttribute("data-lazy-src"),
+    img.getAttribute("src"),
+  ].find((s) => s && /^https?:\/\//i.test(s.trim()));
+  if (direct) return direct.trim();
+  const ss = img.getAttribute("srcset") || img.getAttribute("data-srcset") || "";
+  const urls = ss
+    .split(",")
+    .map((p) => p.trim().split(/\s+/)[0])
+    .filter((u) => /^https?:\/\//i.test(u));
+  return urls.length ? urls[urls.length - 1] : "";
+}
+
+async function processArticleHtml(contentHtml, prog, update, job) {
+  const wrap = new DOMParser().parseFromString(contentHtml, "text/html");
+  wrap.querySelectorAll(
+    "script,iframe,object,embed,link,meta,form,input,button,style,noscript,svg"
+  ).forEach((el) => el.remove());
+  wrap.querySelectorAll("*").forEach((el) => {
+    [...el.attributes].forEach((a) => {
+      // Drop event handlers, javascript: links, and inline styles. Inline styles
+      // often encode remote background images or fixed-ratio placeholder boxes
+      // that render as empty rectangles offline — our own reader CSS handles layout.
+      if (
+        /^on/i.test(a.name) ||
+        a.name === "style" ||
+        (a.name === "href" && /^javascript:/i.test(a.value))
+      )
+        el.removeAttribute(a.name);
+    });
+  });
+
+  const imgs = Array.from(wrap.querySelectorAll("img"));
+  let kept = 0;
+  for (const img of imgs) {
+    if (job.aborted) break;
+    const src = pickImageSrc(img);
+    img.removeAttribute("srcset");
+    img.removeAttribute("loading");
+    if (
+      !/^https?:\/\//i.test(src) ||
+      kept >= MAX_IMAGES_PER_ARTICLE ||
+      isPlaceholderImg(img, src)
+    ) {
+      img.remove();
+      continue;
+    }
+    try {
+      const blob = await fetchImageBlob(src);
+      if (!blob) { img.remove(); continue; }
+      await idbPut("assets", { url: src, blob });
+      img.removeAttribute("src");
+      img.setAttribute("data-asset", src);
+      kept++;
+      prog.images++;
+      prog.bytes += blob.size;
+      update();
+    } catch {
+      img.remove();
+    }
+  }
+  return wrap.body.innerHTML;
+}
+
+async function fetchImageBlob(src) {
+  const res = await fetch(src);
+  if (!res.ok) return null;
+  const type = res.headers.get("content-type") || "";
+  if (type && !/^image\//i.test(type)) return null;
+  const blob = await res.blob();
+  if (!blob || blob.size === 0 || blob.size > MAX_IMAGE_BYTES) return null;
+  return blob;
+}
+
+// ---- Reader screen ----
+function revokeReaderUrls() {
+  while (readerObjectUrls.length) URL.revokeObjectURL(readerObjectUrls.pop());
+}
+
+// A prominent, tappable "open the original page" affordance pinned to the top
+// of the reader. The reader-body click handler routes any a[href] to openUrl.
+function readerSourceBar(url) {
+  if (!url) return "";
+  return `
+    <a class="reader-source" href="${url}">
+      <span class="reader-source-label">${escapeHtml(domainFromUrl(url) || "Open original")}</span>
+      <span class="reader-source-open">Open original ↗</span>
+    </a>`;
+}
+
+// Sanitise live-fetched article HTML for on-screen display. Unlike the offline
+// path we keep image src pointing at the network (no blob caching) and don't
+// rewrite links — the reader-body handler opens them externally on tap.
+function sanitizeLiveArticleHtml(contentHtml) {
+  const doc = new DOMParser().parseFromString(contentHtml, "text/html");
+  doc.querySelectorAll(
+    "script,iframe,object,embed,link,meta,form,input,button,style,noscript,svg"
+  ).forEach((el) => el.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    [...el.attributes].forEach((a) => {
+      if (
+        /^on/i.test(a.name) ||
+        a.name === "style" ||
+        (a.name === "href" && /^javascript:/i.test(a.value))
+      )
+        el.removeAttribute(a.name);
+    });
+  });
+  doc.querySelectorAll("img").forEach((img) => {
+    const src = pickImageSrc(img);
+    img.removeAttribute("srcset");
+    img.removeAttribute("data-srcset");
+    if (!src || isPlaceholderImg(img, src)) { img.remove(); return; }
+    img.setAttribute("src", src);
+    img.removeAttribute("width");
+    img.removeAttribute("height");
+    img.setAttribute("loading", "lazy");
+  });
+  return doc.body.innerHTML;
+}
+
+// Fetch + extract an article live (online reader). Cached per session.
+async function fetchLiveArticle(story) {
+  if (liveArticleCache.has(story.id)) return liveArticleCache.get(story.id);
+  let rec;
+  try {
+    const res = await fetch(story.url, { headers: { Accept: "text/html" } });
+    const html = await res.text();
+    const parsed = extractArticle(html, story.url);
+    if (!parsed || !parsed.content) rec = { failed: true };
+    else rec = {
+      title: parsed.title || story.title || "",
+      byline: parsed.byline || "",
+      html: sanitizeLiveArticleHtml(parsed.content),
+    };
+  } catch {
+    rec = { failed: true };
+  }
+  liveArticleCache.set(story.id, rec);
+  return rec;
+}
+
+async function openReader(story) {
+  if (!story) return;
+  const token = ++readerToken;
+  const body = document.getElementById("reader-body");
+  currentReaderStory = story;
+  currentReaderUrl = story.url || `${HN}/item?id=${story.id}`;
+  revokeReaderUrls();
+  body.scrollTop = 0;
+  body.innerHTML = `<div class="c-loading">Loading…</div>`;
+  openOverlay(readerScreen);
+
+  let art = await idbGet("articles", Number(story.id)).catch(() => null);
+  const fromStore = !!(art && !art.failed && art.html);
+
+  // Not in the offline snapshot — fetch and extract it live (unless we're in the
+  // offline tab, where the radio is assumed off and we can't reach the network).
+  if (!fromStore && story.url && !isOfflineCtx()) {
+    const live = await fetchLiveArticle(story);
+    if (token !== readerToken) return; // a newer reader opened while we fetched
+    if (live && !live.failed) art = live;
+  }
+
+  if (!art || art.failed || !art.html) {
+    // No record yet (vs. a fetch that permanently failed) while a download is
+    // running or the snapshot is incomplete → it may still be on its way.
+    const pending = story.url &&
+      (!!downloadJob || (offlineMeta && offlineMeta.complete === false));
+    body.innerHTML = `
+      <div class="reader-fallback">
+        ${readerSourceBar(story.url)}
+        <h1 class="reader-title">${escapeHtml(story.title || "Article")}</h1>
+        ${pending
+          ? `<p>⏳ This article is still downloading…</p>
+             <button class="btn-primary" id="reader-recheck">Check again</button>`
+          : `<p>Couldn’t load a reader view for this ${story.url ? "article" : "post"}.${story.url ? " Try the original page." : ""}</p>
+             ${story.url ? `<button class="btn-primary" id="reader-open-2">Open original ↗</button>` : ""}`}
+      </div>`;
+    const rc = document.getElementById("reader-recheck");
+    if (rc) rc.addEventListener("click", () => openReader(story));
+    const b = document.getElementById("reader-open-2");
+    if (b) b.addEventListener("click", () => openUrl(story.url));
+    return;
+  }
+
+  const host = document.createElement("div");
+  host.innerHTML = art.html;
+  await Promise.all(
+    Array.from(host.querySelectorAll("img[data-asset]")).map(async (img) => {
+      const asset = img.getAttribute("data-asset");
+      // Drop placeholders that older downloads may have cached (fixes already-
+      // saved articles without needing a re-download).
+      if (isJunkImageUrl(asset)) {
+        img.remove();
+        return;
+      }
+      const rec = await idbGet("assets", asset).catch(() => null);
+      if (rec && rec.blob) {
+        const obj = URL.createObjectURL(rec.blob);
+        readerObjectUrls.push(obj);
+        img.removeAttribute("width");
+        img.removeAttribute("height");
+        img.src = obj;
+        // Drop spacer/placeholder images that decode to tiny dimensions so they
+        // don't render as empty stretched boxes.
+        img.addEventListener("load", () => {
+          if (img.naturalWidth < 40 || img.naturalHeight < 40) img.remove();
+        });
+      } else {
+        img.remove();
+      }
+    })
+  );
+
+  if (token !== readerToken) return; // a newer reader opened during image work
+  body.innerHTML = `
+    ${readerSourceBar(story.url)}
+    <h1 class="reader-title">${escapeHtml(art.title || story.title || "")}</h1>
+    ${art.byline ? `<div class="reader-byline">${escapeHtml(art.byline)}</div>` : ""}
+    <div class="reader-content"></div>`;
+  body.querySelector(".reader-content").appendChild(host);
+}
+
+function closeReader() {
+  closeOverlay(readerScreen);
+  revokeReaderUrls();
+  currentReaderUrl = null;
+  currentReaderStory = null;
+}
+
+document.getElementById("reader-back").addEventListener("click", closeReader);
+document.getElementById("reader-open").addEventListener("click", () => {
+  if (currentReaderUrl) openUrl(currentReaderUrl);
+});
+document.getElementById("reader-share").addEventListener("click", () => {
+  shareArticle(currentReaderStory);
+});
+document.getElementById("reader-copy").addEventListener("click", copyReaderText);
+// Links inside saved article text open externally rather than navigating away.
+document.getElementById("reader-body").addEventListener("click", (e) => {
+  const link = e.target.closest("a[href]");
+  if (link) {
+    e.preventDefault();
+    openUrl(link.getAttribute("href"));
+  }
+});
 
 // Initial load
 applyTheme(getTheme());

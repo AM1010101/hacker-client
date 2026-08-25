@@ -38,6 +38,7 @@
       <button class="tab" data-feed="askstories">Ask</button>
       <button class="tab" data-feed="showstories">Show</button>
       <button class="tab" data-feed="saved">★ Saved</button>
+      <button class="tab" data-feed="offline" aria-label="Offline">✈&#65039;</button>
     </nav>
   </header>
 
@@ -53,11 +54,37 @@
           <span>Stories</span>
         </button>
         <h1>Comments</h1>
+        <button id="detail-share" class="icon-btn" aria-label="Share">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/></svg>
+        </button>
         <button id="detail-bookmark" class="icon-btn" aria-label="Bookmark"></button>
       </div>
     </header>
     <div id="comments-story" class="comments-story"></div>
     <div id="comments-tree" class="comments-tree"></div>
+  </div>
+
+  <!-- Reader screen (offline article view) -->
+  <div id="reader-screen" class="screen" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <button id="reader-back" class="icon-btn back-btn" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Back</span>
+        </button>
+        <h1>Reader</h1>
+        <button id="reader-copy" class="icon-btn" aria-label="Copy article text">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button id="reader-share" class="icon-btn" aria-label="Share">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/></svg>
+        </button>
+        <button id="reader-open" class="icon-btn" aria-label="Open original">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14L21 3"/></svg>
+        </button>
+      </div>
+    </header>
+    <article id="reader-body" class="reader-body"></article>
   </div>
 
   <!-- Account / sign-in screen -->
@@ -142,18 +169,30 @@
       </section>
 
       <section class="settings-group">
+        <h2 class="settings-label">Opening links</h2>
+        <div class="seg" id="openmode-seg">
+          <button data-openmode-choice="reader">Reader</button>
+          <button data-openmode-choice="original">Original</button>
+        </div>
+        <p class="settings-hint">What opens when you tap a story. Either way, the reader keeps an “Open original” link and the comments screen keeps a “Read article” button.</p>
+      </section>
+
+      <section class="settings-group">
         <h2 class="settings-label">Feeds</h2>
         <div class="settings-card settings-feeds">
           <label class="settings-row"><span>New</span><span class="switch"><input type="checkbox" data-feed-toggle="newstories" /><span class="track"></span></span></label>
           <label class="settings-row"><span>Best</span><span class="switch"><input type="checkbox" data-feed-toggle="beststories" /><span class="track"></span></span></label>
           <label class="settings-row"><span>Ask</span><span class="switch"><input type="checkbox" data-feed-toggle="askstories" /><span class="track"></span></span></label>
           <label class="settings-row"><span>Show</span><span class="switch"><input type="checkbox" data-feed-toggle="showstories" /><span class="track"></span></span></label>
+          <label class="settings-row"><span>★ Saved</span><span class="switch"><input type="checkbox" data-feed-toggle="saved" /><span class="track"></span></span></label>
+          <label class="settings-row"><span>✈️ Offline</span><span class="switch"><input type="checkbox" data-feed-toggle="offline" /><span class="track"></span></span></label>
         </div>
-        <p class="settings-hint">Top and ★ Saved are always shown.</p>
+        <p class="settings-hint">Top is always shown.</p>
       </section>
     </div>
   </div>
 
+  <script src="vendor/Readability.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

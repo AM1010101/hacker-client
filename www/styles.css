@@ -127,6 +127,8 @@ body {
 
 .back-btn { margin-left: -4px; flex-shrink: 0; }
 #detail-bookmark { flex-shrink: 0; }
+#detail-share { flex-shrink: 0; }
+#reader-copy, #reader-share, #reader-open { flex-shrink: 0; }
 
 /* Tabs */
 .tabs {
@@ -281,9 +283,12 @@ body {
 .screen .app-header h1 { flex: 1; text-align: center; }
 /* Sign-in can open on top of Settings, so it sits above the other overlays. */
 #auth-screen { z-index: 30; }
-/* Comments is the deepest drill-in — it can open from the list or from search
-   results, so it must sit above every other overlay. */
+/* Comments is a deep drill-in — it can open from the list or from search
+   results, so it must sit above the base overlays. */
 #comments-screen { z-index: 40; }
+/* Reader is now the deepest drill-in: it opens by default from a story tap and
+   can also open on top of the comments screen, so it must sit above comments. */
+#reader-screen { z-index: 50; }
 
 .comments-story {
   max-width: 720px;
@@ -304,9 +309,14 @@ body {
 .comments-story .open-link {
   display: inline-block;
   margin-top: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
   color: var(--hn-orange);
   font-weight: 600;
   font-size: 14px;
+  cursor: pointer;
 }
 
 .comments-tree {
@@ -668,3 +678,209 @@ body {
 }
 .switch input:checked + .track { background: var(--hn-orange); }
 .switch input:checked + .track::before { transform: translateX(18px); }
+
+/* ==========================================================================
+   Offline / ✈ Airplane tab
+   ========================================================================== */
+.offline-list .vote-btn,
+body.is-offline .vote-btn { display: none; }
+
+/* Download / empty-state panel */
+.offline-panel {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 30px 22px calc(40px + env(safe-area-inset-bottom));
+  text-align: center;
+}
+.offline-hero { font-size: 46px; line-height: 1; margin-bottom: 6px; }
+.offline-h2 { font-size: 21px; font-weight: 800; margin: 8px 0 6px; }
+.offline-sub {
+  font-size: 14px;
+  color: var(--text-dim);
+  line-height: 1.5;
+  margin: 0 auto 22px;
+  max-width: 340px;
+}
+.offline-field { text-align: left; margin-bottom: 4px; }
+.offline-flabel {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+.offline-bm-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-top: 14px;
+}
+.offline-src {
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.5;
+  margin: 16px 0 0;
+}
+
+/* Progress */
+.dl-phase { font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+.dl-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.dl-bar-fill {
+  height: 100%;
+  background: var(--hn-orange);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.dl-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+
+/* Saved-snapshot status strip above the offline story list */
+.offline-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin: 10px 12px 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.offline-strip.incomplete { border-color: var(--hn-orange); }
+.offline-strip.downloading { border-color: var(--hn-orange); }
+.c-refresh-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.c-refresh-note { font-size: 12px; color: var(--text-dim); }
+.offline-strip-info { flex: 1; min-width: 0; }
+.offline-strip-title { font-size: 15px; }
+.offline-strip-sub { font-size: 12px; color: var(--text-dim); margin-top: 3px; }
+.offline-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--hn-orange);
+  border-radius: 5px;
+  padding: 1px 6px;
+  vertical-align: 1px;
+}
+.offline-strip-warn { font-size: 12px; color: var(--hn-orange); margin-top: 5px; line-height: 1.35; }
+.offline-strip-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.btn-secondary.sm {
+  width: auto;
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.btn-secondary.sm.danger { color: #d5432f; }
+
+/* ==========================================================================
+   Reader screen
+   ========================================================================== */
+.reader-body {
+  padding: 18px 20px calc(48px + env(safe-area-inset-bottom));
+  max-width: 720px;
+  margin: 0 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  height: calc(100vh - var(--header-h));
+}
+.reader-title {
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.25;
+  margin: 6px 0 10px;
+}
+.reader-byline { font-size: 14px; color: var(--text-dim); margin-bottom: 18px; }
+.reader-domain {
+  font-size: 12.5px;
+  color: var(--hn-orange);
+  margin: 4px 0 18px;
+}
+/* "Open original" bar pinned at the top of the reader. */
+.reader-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 11px 15px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  text-decoration: none;
+}
+.reader-source-label {
+  font-size: 13.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-source-open {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--hn-orange);
+}
+.reader-source:active { background: var(--border); }
+.reader-content {
+  font-size: 17px;
+  line-height: 1.65;
+  word-wrap: break-word;
+}
+.reader-content p { margin: 0 0 1.1em; }
+.reader-content h1,
+.reader-content h2,
+.reader-content h3 { line-height: 1.3; margin: 1.4em 0 0.5em; }
+.reader-content img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 1.2em auto;
+  border-radius: 6px;
+}
+.reader-content figure { margin: 1.2em 0; }
+.reader-content figcaption {
+  font-size: 13px;
+  color: var(--text-dim);
+  text-align: center;
+  margin-top: 6px;
+}
+.reader-content a { color: var(--hn-orange); }
+.reader-content pre {
+  overflow-x: auto;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+.reader-content blockquote {
+  margin: 1.1em 0;
+  padding-left: 14px;
+  border-left: 3px solid var(--border);
+  color: var(--text-dim);
+}
+.reader-fallback { padding: 30px 4px; text-align: center; }
+.reader-fallback p { color: var(--text-dim); margin: 10px 0 20px; }
