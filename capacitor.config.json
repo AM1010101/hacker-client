@@ -1,5 +1,5 @@
 {
-  "appId": "com.scratchpad.hackernews",
+  "appId": "com.scratchpad.hackerclient",
   "appName": "Hacker Client",
   "webDir": "www",
   "server": {
