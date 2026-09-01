@@ -2,6 +2,12 @@ const API = "https://hacker-news.firebaseio.com/v0";
 const PAGE_SIZE = 20;
 const BOOKMARK_KEY = "hn_bookmarks";
 const OFFLINE_FEED = "offline"; // the ✈ tab's pseudo-feed
+const LAUNCH_FEED = "launch"; // 🚀 tab: "Launch HN" posts, via Algolia
+const ARXIV_FEED = "arxiv"; // 📄 tab: HN stories linking to arxiv.org, via Algolia
+// Pseudo-feeds are built on the fly (bookmarks, offline snapshot, or Algolia
+// queries) rather than from a Firebase id list, so they're never cached and
+// never used as the offline-download source.
+const DYNAMIC_FEEDS = new Set([OFFLINE_FEED, LAUNCH_FEED, ARXIV_FEED, "saved"]);
 
 const state = {
   feed: "topstories",
@@ -71,6 +77,8 @@ const OPTIONAL_FEEDS = [
   { feed: "beststories", label: "Best" },
   { feed: "askstories", label: "Ask" },
   { feed: "showstories", label: "Show" },
+  { feed: "launch", label: "🚀 Launch" },
+  { feed: "arxiv", label: "📄 arXiv" },
   { feed: "saved", label: "★ Saved" },
   { feed: "offline", label: "✈️ Offline" },
 ];
@@ -512,10 +520,114 @@ function renderSaved() {
   listEl.innerHTML = saved.map((s, i) => renderStory(s, i + 1)).join("");
 }
 
+// ---- Algolia-backed pseudo-feeds (🚀 Launch HN, 📄 arXiv) ----
+// Both surface a themed slice of HN via the same Algolia index that powers
+// search, ordered newest-first, then rendered through the normal story pipeline
+// so comments / upvote / reader / bookmarks all work unchanged.
+const ALGOLIA_BY_DATE = "https://hn.algolia.com/api/v1/search_by_date";
+// Algolia paginates its index but caps how deep you can page (default 1000
+// hits total), so clamp to that to avoid requesting a page it will reject.
+const ALGOLIA_MAX_HITS = 1000;
+
+// Live pagination context for whichever Algolia feed is showing. Rebuilt on
+// each fresh feed load; consulted by the shared "Load more" button.
+let algoliaCtx = null;
+
+// Fetch one page, mapped to story shape and filtered to the ones we want to
+// keep. Records the (clamped) total page count back onto ctx.
+async function fetchAlgoliaPage(ctx, page) {
+  const data = await fetchJson(
+    `${ALGOLIA_BY_DATE}?query=${encodeURIComponent(ctx.query)}&tags=story` +
+      `&hitsPerPage=${ctx.hitsPerPage}&page=${page}`
+  );
+  const cap = Math.ceil(ALGOLIA_MAX_HITS / ctx.hitsPerPage);
+  ctx.nbPages = Math.min(data.nbPages ?? 1, cap);
+  return (data.hits || [])
+    .filter((h) => h.title || h.story_title)
+    .map(hitToStory)
+    .filter(ctx.keep);
+}
+
+async function renderAlgoliaFeed(feed, opts) {
+  const ctx = (algoliaCtx = { feed, page: 0, nbPages: 1, loading: false, hitsPerPage: 50, ...opts });
+  showSkeletons();
+  loadMoreEl.hidden = true;
+  try {
+    const stories = await fetchAlgoliaPage(ctx, 0);
+    if (state.feed !== feed) return; // user switched tabs mid-fetch
+    if (!stories.length && ctx.nbPages <= 1) {
+      showEmpty(ctx.emptyMsg);
+      return;
+    }
+    listEl.innerHTML = stories.map((s, i) => renderStory(s, i + 1)).join("");
+    loadMoreEl.hidden = ctx.page >= ctx.nbPages - 1;
+    // First page filtered down to nothing but more exist — pull the next.
+    if (!stories.length && !loadMoreEl.hidden) loadMoreAlgolia();
+  } catch (e) {
+    if (state.feed === feed) showError();
+  }
+}
+
+// Append the next non-empty Algolia page. Because each page is filtered (a
+// Launch HN page may contain only a few real launches), skip forward over any
+// pages that filter down to nothing rather than leaving a dead button.
+async function loadMoreAlgolia() {
+  const ctx = algoliaCtx;
+  if (!ctx || ctx.loading || state.feed !== ctx.feed) return;
+  ctx.loading = true;
+  loadMoreEl.disabled = true;
+  loadMoreEl.textContent = "Loading…";
+  try {
+    let appended = 0;
+    while (ctx.page < ctx.nbPages - 1 && appended === 0) {
+      ctx.page += 1;
+      const stories = await fetchAlgoliaPage(ctx, ctx.page);
+      if (state.feed !== ctx.feed) return; // switched away mid-fetch
+      if (stories.length) {
+        const rank = listEl.querySelectorAll(".story").length;
+        listEl.insertAdjacentHTML(
+          "beforeend",
+          stories.map((s, i) => renderStory(s, rank + i + 1)).join("")
+        );
+        appended = stories.length;
+      }
+    }
+  } catch (e) {
+    toast("Couldn't load more.");
+  } finally {
+    ctx.loading = false;
+    loadMoreEl.disabled = false;
+    loadMoreEl.textContent = "Load more";
+    if (state.feed === ctx.feed) loadMoreEl.hidden = ctx.page >= ctx.nbPages - 1;
+  }
+}
+
+// "Launch HN:" posts are text stories with no dedicated Firebase endpoint, so
+// we query the phrase and keep only titles that actually start with it.
+function renderLaunchFeed() {
+  return renderAlgoliaFeed(LAUNCH_FEED, {
+    query: "Launch HN",
+    keep: (s) => /^launch hn[:\s]/i.test(s.title || ""),
+    emptyMsg: "No recent Launch HN posts found. Try again later.",
+    // Launches are sparse (~1/day), so scan a wider window to fill the feed.
+    hitsPerPage: 100,
+  });
+}
+
+// Papers: HN stories that link to arxiv.org. Query the domain, then filter to
+// hits whose URL is actually on arxiv.org (the query alone also matches titles).
+function renderArxivFeed() {
+  return renderAlgoliaFeed(ARXIV_FEED, {
+    query: "arxiv.org",
+    keep: (s) => /(^|\/\/)([\w.-]+\.)?arxiv\.org\//i.test(s.url || ""),
+    emptyMsg: "No recent arXiv papers found. Try again later.",
+  });
+}
+
 // Remember the current feed's position before navigating away from it.
 function cacheCurrentFeed() {
-  // Saved and ✈ Offline are always rebuilt from local storage.
-  if (state.feed === "saved" || state.feed === OFFLINE_FEED) return;
+  // Pseudo-feeds (Saved, ✈ Offline, 🚀 Launch, 📄 arXiv) are always rebuilt.
+  if (DYNAMIC_FEEDS.has(state.feed)) return;
   feedCache[state.feed] = {
     ids: state.ids,
     shown: state.shown,
@@ -545,7 +657,7 @@ async function restoreFeed(feed, cache) {
 async function loadFeed(feed) {
   delete feedCache[feed]; // a fresh load supersedes any remembered position
   state.feed = feed;
-  if (feed !== "saved" && feed !== OFFLINE_FEED) lastRealFeed = feed;
+  if (!DYNAMIC_FEEDS.has(feed)) lastRealFeed = feed;
   state.shown = 0;
   state.ids = [];
   state.loading = false;
@@ -556,6 +668,14 @@ async function loadFeed(feed) {
   }
   if (feed === OFFLINE_FEED) {
     renderOffline();
+    return;
+  }
+  if (feed === LAUNCH_FEED) {
+    renderLaunchFeed();
+    return;
+  }
+  if (feed === ARXIV_FEED) {
+    renderArxivFeed();
     return;
   }
 
@@ -836,7 +956,7 @@ document.getElementById("tabs").addEventListener("click", (e) => {
   // (upvote, reply, compose) across the list and any overlay opened from it.
   document.body.classList.toggle("is-offline", feed === OFFLINE_FEED);
   if (feed !== OFFLINE_FEED) listEl.classList.remove("offline-list");
-  const cached = feed !== "saved" && feed !== OFFLINE_FEED && feedCache[feed];
+  const cached = !DYNAMIC_FEEDS.has(feed) && feedCache[feed];
   if (cached) {
     restoreFeed(feed, cached);
   } else {
@@ -845,7 +965,12 @@ document.getElementById("tabs").addEventListener("click", (e) => {
   }
 });
 
-loadMoreEl.addEventListener("click", renderMore);
+loadMoreEl.addEventListener("click", () => {
+  // Algolia-backed feeds page through Algolia; everything else uses the
+  // Firebase id-list pager.
+  if (algoliaCtx && state.feed === algoliaCtx.feed) loadMoreAlgolia();
+  else renderMore();
+});
 
 // Comments screen taps
 document.getElementById("back-btn").addEventListener("click", closeComments);
