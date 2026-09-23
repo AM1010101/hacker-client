@@ -38,12 +38,13 @@ function saveBookmarks(b) {
 let bookmarks = loadBookmarks();
 const isBookmarked = (id) => Object.prototype.hasOwnProperty.call(bookmarks, id);
 
-// ---- Upvotes (remember which items we've voted on, so the UI stays consistent) ----
+// ---- Upvotes (remember votes made in this app between sessions) ----
 const VOTE_KEY = "hn_voted";
 let votedIds = new Set(JSON.parse(localStorage.getItem(VOTE_KEY) || "[]"));
 const hasVoted = (id) => votedIds.has(Number(id));
-function markVoted(id) {
-  votedIds.add(Number(id));
+function setVoted(id, voted) {
+  if (voted) votedIds.add(Number(id));
+  else votedIds.delete(Number(id));
   localStorage.setItem(VOTE_KEY, JSON.stringify([...votedIds]));
 }
 
@@ -112,6 +113,9 @@ const commentsScreen = document.getElementById("comments-screen");
 const readerScreen = document.getElementById("reader-screen");
 const commentsStoryEl = document.getElementById("comments-story");
 const commentsTreeEl = document.getElementById("comments-tree");
+const commentsSortEl = document.getElementById("comments-sort");
+const commentsRefreshBtn = document.getElementById("comments-refresh");
+const commentsStatusEl = document.getElementById("comments-status");
 const detailBookmarkBtn = document.getElementById("detail-bookmark");
 const authScreen = document.getElementById("auth-screen");
 const submitScreen = document.getElementById("submit-screen");
@@ -167,8 +171,8 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url);
+async function fetchJson(url, options) {
+  const res = await fetch(url, options);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -180,9 +184,9 @@ const isOfflineCtx = () => state.feed === OFFLINE_FEED;
 
 // Fetch one HN item (story OR comment) by id. In the offline tab this reads the
 // downloaded snapshot from IndexedDB and never touches the network.
-async function fetchItem(id) {
+async function fetchItem(id, fresh = false) {
   if (isOfflineCtx()) return offlineGetItem(id);
-  return fetchJson(`${API}/item/${id}.json`);
+  return fetchJson(`${API}/item/${id}.json`, fresh ? { cache: "no-store" } : undefined);
 }
 
 async function fetchStory(id) {
@@ -212,8 +216,8 @@ const HN = "https://news.ycombinator.com";
 const auth = { user: localStorage.getItem("hn_user") || null };
 const isLoggedIn = () => !!auth.user;
 
-async function hnGet(path) {
-  const res = await fetch(`${HN}${path}`, { headers: { Accept: "text/html" } });
+async function hnGet(path, options = {}) {
+  const res = await fetch(`${HN}${path}`, { ...options, headers: { Accept: "text/html" } });
   return res.text();
 }
 
@@ -270,25 +274,41 @@ async function logout() {
   localStorage.removeItem("hn_user");
 }
 
-// Upvote any item (story or comment): scrape its one-time vote token from the
-// item page, then cast. HN encodes the token in the up-arrow link as
-// vote?id=ID&how=up&auth=TOKEN — and /item?id=<commentId> renders that comment
-// at the top with its own arrow, so the same scrape works for comments too.
-async function upvoteItem(id) {
-  const html = await hnGet(`/item?id=${id}`);
-  // Already upvoted → the subline carries an "unvote" link.
-  if (new RegExp(`unvote\\?id=${id}\\b`).test(html)) return "already";
-  // HN renders these anchors with single quotes: href='vote?id=..&amp;auth=TOKEN'
-  const m = html.match(
-    new RegExp(`href=['"]vote\\?id=${id}&amp;how=up&amp;auth=([^'"&]+)`)
-  );
-  if (!m) {
+// HN embeds signed upvote and unvote links in the item page. Use those links
+// rather than inventing a vote URL; HN can stop offering unvote after a while.
+function voteLinks(html, id) {
+  const page = new DOMParser().parseFromString(html, "text/html");
+  return {
+    up: page.getElementById(`up_${id}`)?.getAttribute("href"),
+    un: page.getElementById(`un_${id}`)?.getAttribute("href"),
+  };
+}
+
+async function voteItem(id, wantVoted) {
+  const html = await hnGet(`/item?id=${id}`, { cache: "no-store" });
+  const links = voteLinks(html, id);
+  const currentVoted = !!links.un;
+  if (currentVoted === wantVoted && (links.up || links.un))
+    return { voted: currentVoted, changed: false };
+  const href = wantVoted ? links.up : links.un;
+  if (!href) {
     if (!parseLoggedInUser(html))
       throw new Error("Session expired. Please sign in again.");
-    throw new Error("Voting isn't available for this item.");
+    throw new Error(wantVoted
+      ? "Voting isn't available for this item."
+      : "Hacker News no longer allows undoing this vote.");
   }
-  await hnGet(`/vote?id=${id}&how=up&auth=${m[1]}`);
-  return "ok";
+  const url = new URL(href, HN);
+  if (url.origin !== HN || url.pathname !== "/vote" ||
+      url.searchParams.get("id") !== String(id) ||
+      url.searchParams.get("how") !== (wantVoted ? "up" : "un") ||
+      !url.searchParams.get("auth"))
+    throw new Error("Couldn't verify the Hacker News vote link.");
+  await hnGet(url.pathname + url.search);
+  const confirmed = voteLinks(await hnGet(`/item?id=${id}`, { cache: "no-store" }), id);
+  if (!!confirmed.un !== wantVoted)
+    throw new Error("Hacker News didn't confirm the vote. Try again.");
+  return { voted: wantVoted, changed: true };
 }
 
 // Post a comment/reply. HN gates comment posting with a per-form `hmac` token,
@@ -345,7 +365,7 @@ const bookmarkIcon = (filled) =>
 const voteIcon = () =>
   `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2.5l5.5 9.5H2.5z" fill="currentColor"/></svg>`;
 const voteButton = (id, voted) =>
-  `<button class="vote-btn ${voted ? "voted" : ""}" data-vote data-id="${id}" aria-label="Upvote">${voteIcon()}</button>`;
+  `<button class="vote-btn ${voted ? "voted" : ""}" data-vote data-id="${id}" aria-label="${voted ? "Undo upvote" : "Upvote"}" aria-pressed="${voted}">${voteIcon()}</button>`;
 
 // Lightweight transient message (vote errors, etc.)
 let toastTimer;
@@ -421,16 +441,21 @@ async function handleVote(id, btn, scoreScope) {
     openAuthScreen();
     return;
   }
-  if (btn.classList.contains("voted") || btn.classList.contains("voting")) return;
+  if (btn.classList.contains("voting")) return;
+  const wantVoted = !btn.classList.contains("voted");
   btn.classList.add("voting");
   try {
-    const result = await upvoteItem(id);
-    markVoted(id);
-    btn.classList.add("voted");
-    if (result === "ok" && scoreScope) {
+    const result = await voteItem(id, wantVoted);
+    setVoted(id, result.voted);
+    document.querySelectorAll(`[data-vote][data-id="${id}"]`).forEach((voteBtn) => {
+      voteBtn.classList.toggle("voted", result.voted);
+      voteBtn.setAttribute("aria-label", result.voted ? "Undo upvote" : "Upvote");
+      voteBtn.setAttribute("aria-pressed", String(result.voted));
+    });
+    if (result.changed && scoreScope) {
       const pts = scoreScope.querySelector(".points");
       if (pts) {
-        const n = (parseInt(pts.dataset.score, 10) || 0) + 1;
+        const n = (parseInt(pts.dataset.score, 10) || 0) + (result.voted ? 1 : -1);
         pts.dataset.score = n;
         pts.textContent = `${n} pts`;
       }
@@ -692,6 +717,38 @@ async function loadFeed(feed) {
 
 // ---- Comments screen ----
 let currentStory = null;
+let commentsRenderSeq = 0;
+const COMMENT_SORT_KEY = "hn_comment_sort";
+let commentSort = localStorage.getItem(COMMENT_SORT_KEY) || "hn";
+if (!["hn", "newest", "oldest"].includes(commentSort)) commentSort = "hn";
+commentsSortEl.value = commentSort;
+
+function sortCommentGroup(container) {
+  const nodes = Array.from(container.children).filter((el) => el.classList.contains("comment"));
+  nodes.sort((a, b) => {
+    const rank = Number(a.dataset.rank) - Number(b.dataset.rank);
+    if (commentSort === "hn") return rank;
+    const aTime = Number(a.dataset.time) || 0;
+    const bTime = Number(b.dataset.time) || 0;
+    if (!aTime && !bTime) return rank;
+    if (!aTime) return 1;
+    if (!bTime) return -1;
+    return (commentSort === "newest" ? bTime - aTime : aTime - bTime) || rank;
+  });
+  nodes.forEach((node) => container.appendChild(node));
+}
+
+function sortVisibleComments() {
+  sortCommentGroup(commentsTreeEl);
+  commentsTreeEl.querySelectorAll(".c-kids").forEach(sortCommentGroup);
+}
+
+commentsSortEl.addEventListener("change", () => {
+  commentSort = commentsSortEl.value;
+  localStorage.setItem(COMMENT_SORT_KEY, commentSort);
+  sortVisibleComments();
+});
+commentsRefreshBtn.addEventListener("click", () => refreshComments());
 
 function updateDetailBookmark() {
   if (!currentStory) return;
@@ -778,26 +835,67 @@ function openComments(story) {
       <span class="points" data-score="${story.score ?? 0}">${story.score ?? 0} pts</span>
       <span>by ${escapeHtml(story.by || "?")}</span>
       <span>${timeAgo(story.time || 0)}</span>
-      <span>${commentCount} comments</span>
+      <span data-comment-count>${commentCount} comments</span>
     </div>
     ${story.text ? `<div class="self-text">${story.text}</div>` : ""}
     ${story.url ? `<button class="open-link" data-open-reader>📖 Read article</button>` : ""}
     ${isLoggedIn() && !isOfflineCtx() ? composerHtml(story.id, false, "Add a comment…") : ""}
   `;
-  commentsTreeEl.innerHTML = (story.kids && story.kids.length)
-    ? `<div class="c-loading">Loading comments…</div>`
-    : `<div class="c-loading">No comments yet.</div>`;
+  commentsTreeEl.innerHTML = `<div class="c-loading">Loading comments…</div>`;
 
   updateDetailBookmark();
   openOverlay(commentsScreen);
+  refreshComments();
+}
 
-  if (story.kids && story.kids.length) {
-    commentsTreeEl.innerHTML = "";
+async function renderTopLevelComments(story, requestId, fresh) {
+  commentsTreeEl.innerHTML = "";
+  const kids = story.kids || [];
+  if (!kids.length) {
+    commentsTreeEl.innerHTML = `<div class="c-loading">No comments yet.</div>`;
+    return;
+  }
+  const results = await Promise.all(kids.map((id, rank) =>
+    renderComment(id, commentsTreeEl, { rank, fresh, requestId })
+  ));
+  if (requestId === commentsRenderSeq && !commentsTreeEl.querySelector(".comment"))
+    commentsTreeEl.innerHTML = `<div class="c-loading">Comments couldn't be loaded. Tap Refresh to try again.</div>`;
+  return results.some((loaded) => loaded === false);
+}
+
+async function refreshComments() {
+  if (!currentStory) return;
+  const storyId = currentStory.id;
+  const requestId = ++commentsRenderSeq;
+  commentsRefreshBtn.disabled = true;
+  commentsStatusEl.textContent = "Refreshing…";
+  try {
     if (isOfflineCtx()) {
-      renderOfflineCommentTree(story);
+      await renderOfflineCommentTree(currentStory, requestId);
     } else {
-      story.kids.forEach((id) => renderComment(id, commentsTreeEl));
+      const story = await fetchJson(`${API}/item/${storyId}.json`, { cache: "no-store" });
+      if (!story) throw new Error("Story unavailable");
+      if (requestId !== commentsRenderSeq || currentStory?.id !== storyId) return;
+      currentStory = story;
+      state.stories[storyId] = story;
+      if (bookmarks[storyId]) {
+        bookmarks[storyId] = story;
+        saveBookmarks(bookmarks);
+      }
+      commentsStoryEl.querySelector("[data-comment-count]").textContent =
+        `${story.descendants ?? 0} comments`;
+      const incomplete = await renderTopLevelComments(story, requestId, true);
+      if (requestId === commentsRenderSeq)
+        commentsStatusEl.textContent = incomplete ? "Some comments couldn't load. Tap Refresh to retry." : "";
     }
+  } catch {
+    if (requestId === commentsRenderSeq) {
+      if (!commentsTreeEl.querySelector(".comment"))
+        commentsTreeEl.innerHTML = `<div class="c-loading">Couldn't refresh comments. Tap Refresh to try again.</div>`;
+      commentsStatusEl.textContent = "Refresh failed";
+    }
+  } finally {
+    if (requestId === commentsRenderSeq) commentsRefreshBtn.disabled = false;
   }
 }
 
@@ -806,65 +904,44 @@ function openComments(story) {
 // (or after an interrupted one). Rather than live-streaming into the open
 // thread — which would fight the user's scroll — we render what's saved now
 // and offer a manual Refresh that re-pulls newly-arrived replies from IndexedDB.
-async function renderOfflineCommentTree(story) {
+async function renderOfflineCommentTree(story, requestId) {
   const pending = !!downloadJob || (offlineMeta && offlineMeta.complete === false);
-  const refreshTree = () => { if (currentStory) renderOfflineCommentTree(currentStory); };
-
-  commentsTreeEl.innerHTML = pending
-    ? `<div class="c-refresh-bar">
-         <button class="btn-secondary sm" id="c-refresh">🔄 Refresh comments</button>
-         <span class="c-refresh-note">${downloadJob ? "Comments are still downloading…" : "Some replies may still be missing."}</span>
-       </div>`
-    : "";
-  const btn = document.getElementById("c-refresh");
-  if (btn) btn.addEventListener("click", refreshTree);
-
-  // Comments append after the refresh bar, so the bar stays pinned at the top.
-  const rendered = story.kids.map((id) => renderComment(id, commentsTreeEl));
-  await Promise.all(rendered);
-  if (state.feed !== OFFLINE_FEED) return;
-
-  // Nothing beyond the (optional) refresh bar means no top-level comment
-  // resolved from the store yet — show a clear empty state instead of a blank.
-  const hasComments = Array.from(commentsTreeEl.children).some((el) =>
-    el.classList.contains("comment")
-  );
-  if (!hasComments) {
-    if (pending) {
-      commentsTreeEl.innerHTML =
-        `<div class="c-loading">Comments are still downloading… <button class="btn-secondary sm" id="c-refresh2">Refresh</button></div>`;
-      const b2 = document.getElementById("c-refresh2");
-      if (b2) b2.addEventListener("click", refreshTree);
-    } else {
-      commentsTreeEl.innerHTML =
-        `<div class="c-loading">Comments weren't saved for this story.</div>`;
-    }
-  }
+  await renderTopLevelComments(story, requestId, false);
+  if (requestId !== commentsRenderSeq) return;
+  commentsStatusEl.textContent = pending ? "Some comments may still be downloading." : "";
+  if (!commentsTreeEl.querySelector(".comment") && pending)
+    commentsTreeEl.innerHTML = `<div class="c-loading">Comments are still downloading. Tap Refresh to check again.</div>`;
 }
 
 function closeComments() {
+  ++commentsRenderSeq;
+  commentsRefreshBtn.disabled = false;
+  commentsStatusEl.textContent = "";
   closeOverlay(commentsScreen);
   currentStory = null;
 }
 
-async function renderComment(id, container) {
+async function renderComment(id, container, { rank, fresh = false, requestId = commentsRenderSeq } = {}) {
   // placeholder keeps sibling order stable while fetching in parallel
   const node = document.createElement("div");
   node.className = "comment";
+  if (rank !== undefined) node.dataset.rank = rank;
   container.appendChild(node);
 
   let c;
   try {
-    c = await fetchItem(id);
+    c = await fetchItem(id, fresh);
   } catch {
     node.remove();
-    return;
+    return false;
   }
+  if (requestId !== commentsRenderSeq || !node.isConnected) return;
   if (!c || c.dead) {
     node.remove();
     return;
   }
 
+  if (rank !== undefined) node.dataset.time = c.time || 0;
   const deleted = c.deleted || !c.text;
   const kidCount = c.kids ? c.kids.length : 0;
   node.innerHTML = `
@@ -882,6 +959,7 @@ async function renderComment(id, container) {
     <div class="c-kids"></div>
   `;
   node._kids = c.kids || [];
+  if (rank !== undefined) sortCommentGroup(container);
 }
 
 // ---- Event wiring ----
@@ -1001,7 +1079,11 @@ commentsStoryEl.addEventListener("click", (e) => {
       sendBtn.textContent = "Add comment";
       const placeholder = commentsTreeEl.querySelector(".c-loading");
       if (placeholder) placeholder.remove();
-      commentsTreeEl.insertBefore(makeOwnCommentNode(text), commentsTreeEl.firstChild);
+      const own = makeOwnCommentNode(text);
+      own.dataset.rank = -1;
+      own.dataset.time = Math.floor(Date.now() / 1000);
+      commentsTreeEl.insertBefore(own, commentsTreeEl.firstChild);
+      sortVisibleComments();
     });
     return;
   }
@@ -1062,7 +1144,11 @@ commentsTreeEl.addEventListener("click", (e) => {
     const kids = composer.parentElement; // the .c-kids we live in
     submitComposer(composer, (text) => {
       composer.remove();
-      kids.appendChild(makeOwnCommentNode(text));
+      const own = makeOwnCommentNode(text);
+      own.dataset.rank = -1;
+      own.dataset.time = Math.floor(Date.now() / 1000);
+      kids.appendChild(own);
+      sortCommentGroup(kids);
     });
     return;
   }
@@ -1075,7 +1161,7 @@ commentsTreeEl.addEventListener("click", (e) => {
     if (toggle.dataset.loaded === "0") {
       toggle.dataset.loaded = "1";
       toggle.textContent = "▼ hide replies";
-      node._kids.forEach((kid) => renderComment(kid, kidsEl));
+      node._kids.forEach((kid, rank) => renderComment(kid, kidsEl, { rank }));
     } else {
       const hidden = kidsEl.style.display === "none";
       kidsEl.style.display = hidden ? "" : "none";

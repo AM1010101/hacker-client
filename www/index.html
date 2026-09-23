@@ -63,6 +63,16 @@
       </div>
     </header>
     <div id="comments-story" class="comments-story"></div>
+    <div class="comments-controls">
+      <label for="comments-sort">Order</label>
+      <select id="comments-sort" aria-label="Order comments">
+        <option value="hn">Hacker News</option>
+        <option value="newest">Newest</option>
+        <option value="oldest">Oldest</option>
+      </select>
+      <button id="comments-refresh" class="btn-secondary sm" type="button">Refresh</button>
+      <span id="comments-status" role="status" aria-live="polite"></span>
+    </div>
     <div id="comments-tree" class="comments-tree"></div>
   </div>
 
