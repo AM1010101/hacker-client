@@ -28,6 +28,10 @@ struct FeedRootView: View {
                     if store.isLoading && store.stories.isEmpty {
                         ProgressView().frame(maxWidth: .infinity)
                     }
+                    if store.isLoading && !store.stories.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity)
+                            .listRowSeparator(.hidden)
+                    }
                     if !store.isLoading && store.stories.isEmpty && store.errorMessage == nil {
                         Text("No stories are available.")
                             .foregroundColor(.secondary)
