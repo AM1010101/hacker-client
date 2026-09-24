@@ -146,11 +146,11 @@ struct DiscussionView: View {
         }
         .refreshable { await refresh() }
         .task { await refresh() }
-        .onChange(of: offline.comments(for: story.id).count) { _ in
-            if isOffline { comments = offline.comments(for: story.id) }
+        .onChange(of: offline.comments(for: story.id)) { latestComments in
+            if isOffline { comments = latestComments }
         }
-        .onChange(of: offline.stories().first(where: { $0.id == story.id })?.descendants ?? -1) { _ in
-            if isOffline, let latest = offline.stories().first(where: { $0.id == story.id }) { currentStory = latest }
+        .onChange(of: offline.stories().first(where: { $0.id == story.id })) { latest in
+            if isOffline, let latest { currentStory = latest }
         }
         .sheet(isPresented: $showComposer) {
             CommentComposerView(parentID: currentStory.id, isReply: false) { text in
@@ -310,8 +310,8 @@ private struct CommentBranch: View {
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
             Button("OK", role: .cancel) { voteError = nil }
         } message: { Text(voteError ?? "Please try again.") }
-        .onChange(of: offline.comments(for: comment.id).count) { _ in
-            if isOffline, isExpanded { children = offline.comments(for: comment.id) }
+        .onChange(of: offline.comments(for: comment.id)) { latestComments in
+            if isOffline, isExpanded { children = latestComments }
         }
     }
 
