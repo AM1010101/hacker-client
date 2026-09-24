@@ -32,9 +32,10 @@ jobs:
       - name: Test the existing client behavior
         run: npm test
       - name: Test the native iOS app
-        run: >-
-          xcodebuild test
-          -project ios/NativeApp.xcodeproj
-          -scheme NativeApp
-          -destination 'platform=iOS Simulator,name=iPhone 16'
-          CODE_SIGNING_ALLOWED=NO
+        run: |
+          simulator_id="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; runtimes=json.load(sys.stdin)["devices"].values(); print(next(d["udid"] for runtime in runtimes for d in runtime if d["isAvailable"] and d["name"].startswith("iPhone")))')"
+          xcodebuild test \
+            -project ios/NativeApp.xcodeproj \
+            -scheme NativeApp \
+            -destination "platform=iOS Simulator,id=${simulator_id}" \
+            CODE_SIGNING_ALLOWED=NO
