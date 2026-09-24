@@ -77,7 +77,11 @@ struct NativeRootView: View {
         HStack(spacing: 0) {
             ForEach(visibleTabs, id: \.self) { tab in
                 Button {
-                    selectedTab = tab
+                    if selectedTab == tab {
+                        if tab == .feeds { store.requestFeedScrollToTop() }
+                    } else {
+                        selectedTab = tab
+                    }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.symbol)

@@ -21,6 +21,8 @@ final class NativeAppAccessibilityUITests: XCTestCase {
             button.tap()
             auditCurrentScreen(named: title, failures: &failures)
         }
+        app.buttons["tab-feeds"].tap()
+        app.buttons["tab-feeds"].tap()
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
     }
 

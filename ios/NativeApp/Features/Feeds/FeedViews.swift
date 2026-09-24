@@ -47,6 +47,10 @@ struct FeedRootView: View {
                         scrollProxy.scrollTo(id, anchor: .top)
                     }
                 }
+                .onChange(of: store.feedScrollToTopRequest) { _ in
+                    guard let firstStory = store.stories.first else { return }
+                    withAnimation { scrollProxy.scrollTo(firstStory.id, anchor: .top) }
+                }
                 .listStyle(.plain)
                 .navigationTitle("Hacker Client")
                 .toolbar {

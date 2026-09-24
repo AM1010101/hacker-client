@@ -11,6 +11,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var showSavedTab = true
     @Published private(set) var showOfflineTab = true
     @Published private(set) var scrollAnchors: [FeedKind: Int] = [:]
+    @Published private(set) var feedScrollToTopRequest = 0
 
     private let client: HackerNewsClient
     private let database: NativeDatabase
@@ -153,6 +154,8 @@ final class AppStore: ObservableObject {
     }
 
     func setScrollAnchor(_ storyID: Int, for feed: FeedKind) { scrollAnchors[feed] = storyID }
+
+    func requestFeedScrollToTop() { feedScrollToTopRequest += 1 }
 
     private func filteredIDs(_ hits: [AlgoliaHit], for feed: FeedKind) -> [Int] {
         hits.compactMap { hit in
