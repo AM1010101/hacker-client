@@ -100,7 +100,16 @@ struct DiscussionView: View {
                     Text(errorMessage).foregroundColor(.red)
                 }
                 ForEach(orderedComments) { comment in
-                    CommentBranch(comment: comment, storyID: currentStory.id, sort: sort, depth: 0, isOffline: isOffline)
+                    CommentBranch(
+                        comment: comment,
+                        storyID: currentStory.id,
+                        sort: sort,
+                        depth: 0,
+                        isOffline: isOffline,
+                        onReplyPosted: {
+                            currentStory.descendants = (currentStory.descendants ?? comments.count) + 1
+                        }
+                    )
                         .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
@@ -188,6 +197,7 @@ private struct CommentBranch: View {
     let sort: CommentSort
     let depth: Int
     let isOffline: Bool
+    let onReplyPosted: () -> Void
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var offline: OfflineSnapshotManager
     @EnvironmentObject private var store: AppStore
@@ -268,7 +278,14 @@ private struct CommentBranch: View {
                 }
                 if isExpanded {
                     ForEach(orderedChildren) { child in
-                        CommentBranch(comment: child, storyID: storyID, sort: sort, depth: depth + 1, isOffline: isOffline)
+                        CommentBranch(
+                            comment: child,
+                            storyID: storyID,
+                            sort: sort,
+                            depth: depth + 1,
+                            isOffline: isOffline,
+                            onReplyPosted: onReplyPosted
+                        )
                             .padding(.leading, 14)
                             .overlay(alignment: .leading) {
                                 Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
@@ -283,6 +300,7 @@ private struct CommentBranch: View {
                 children.append(.pending(author: account.username ?? "", body: text))
                 isExpanded = true
                 store.incrementReplyCount(for: storyID)
+                onReplyPosted()
             }
                 .environmentObject(account)
         }
