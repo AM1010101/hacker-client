@@ -99,6 +99,28 @@ final class FeedRefreshTests: XCTestCase {
     }
 
     @MainActor
+    func testThemedFeedCanContinuePastAnEmptyAlgoliaPage() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/api/v1/search_by_date": Data(#"{"hits":[],"page":0,"nbPages":2}"#.utf8)
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+
+        await store.select(.launch)
+        XCTAssertTrue(store.stories.isEmpty)
+        XCTAssertTrue(store.hasMoreContent)
+
+        await store.loadFeed(refresh: false)
+
+        XCTAssertTrue(FixtureURLProtocol.recordedRequests.contains { request in
+            URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "page" && $0.value == "1" } == true
+        })
+        XCTAssertTrue(store.hasMoreContent)
+    }
+
+    @MainActor
     func testOptimisticCommentCountUpdatesFeedAndSavedStory() async throws {
         FixtureURLProtocol.reset(responses: [
             "/v0/topstories.json": Data("[101]".utf8),

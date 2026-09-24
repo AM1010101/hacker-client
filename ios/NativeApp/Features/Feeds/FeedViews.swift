@@ -32,7 +32,11 @@ struct FeedRootView: View {
                         ProgressView().frame(maxWidth: .infinity)
                             .listRowSeparator(.hidden)
                     }
-                    if !store.isLoading && store.stories.isEmpty && store.errorMessage == nil {
+                    if !store.isLoading && store.hasMoreContent {
+                        Button("Load more stories") { Task { await store.loadFeed(refresh: false) } }
+                            .frame(maxWidth: .infinity)
+                    }
+                    if !store.isLoading && store.stories.isEmpty && store.errorMessage == nil && !store.hasMoreContent {
                         Text("No stories are available.")
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity)

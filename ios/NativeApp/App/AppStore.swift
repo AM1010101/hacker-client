@@ -45,6 +45,13 @@ final class AppStore: ObservableObject {
     }
     var isLoading: Bool { feedStates[selectedFeed]?.isLoading ?? false }
     var errorMessage: String? { feedStates[selectedFeed]?.errorMessage }
+    var hasMoreContent: Bool {
+        guard let state = feedStates[selectedFeed] else { return false }
+        if selectedFeed == .launch || selectedFeed == .arxiv {
+            return state.nextIndex < state.ids.count || state.hasMoreSearchPages
+        }
+        return state.nextIndex < state.ids.count
+    }
 
     func select(_ feed: FeedKind) async {
         selectedFeed = feed
@@ -69,10 +76,11 @@ final class AppStore: ObservableObject {
             feedStates[feed] = finished
         }
         do {
-            if refresh || (state.ids.isEmpty && state.storyIDs.isEmpty) {
+            let isThemedFeed = feed == .launch || feed == .arxiv
+            if refresh || (state.ids.isEmpty && state.storyIDs.isEmpty && (!isThemedFeed || state.searchPage == 0)) {
                 state.storyIDs = []
                 state.nextIndex = 0
-                if feed == .launch || feed == .arxiv {
+                if isThemedFeed {
                     state.searchPage = 0
                     state.hasMoreSearchPages = true
                     let response = try await client.themedStories(feed == .launch ? "Launch HN" : "arxiv.org", page: 0)
@@ -82,7 +90,7 @@ final class AppStore: ObservableObject {
                 } else {
                     state.ids = try await client.fetchFeedIDs(feed)
                 }
-            } else if feed == .launch || feed == .arxiv,
+            } else if isThemedFeed,
                       state.nextIndex >= state.ids.count,
                       state.hasMoreSearchPages {
                 let response = try await client.themedStories(feed == .launch ? "Launch HN" : "arxiv.org", page: state.searchPage)

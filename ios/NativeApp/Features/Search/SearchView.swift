@@ -56,8 +56,12 @@ struct SearchView: View {
                             }
                         }
                 }
+                if hasMore && !isLoading {
+                    Button("Load more results") { Task { await search(nextPage: true, requestID: requestID) } }
+                        .frame(maxWidth: .infinity)
+                }
                 if isLoading { ProgressView().frame(maxWidth: .infinity) }
-                if !isLoading && !query.isEmpty && stories.isEmpty && errorMessage == nil {
+                if !isLoading && !query.isEmpty && stories.isEmpty && errorMessage == nil && !hasMore {
                     Text("No stories found.").foregroundColor(.secondary)
                 }
             }
