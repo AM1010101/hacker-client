@@ -48,10 +48,29 @@ jobs:
           xcrun simctl bootstatus "$simulator_id" -b
           xcrun simctl install "$simulator_id" "$derived_data_path/Build/Products/Release-iphonesimulator/NativeApp.app"
           xcrun simctl launch "$simulator_id" com.scratchpad.hackerclient
+          result_bundle_path="$RUNNER_TEMP/NativeAppTests.xcresult"
+          set +e
           xcodebuild test \
             -project ios/NativeApp.xcodeproj \
             -scheme NativeApp \
             -configuration Debug \
             -derivedDataPath "$derived_data_path" \
+            -resultBundlePath "$result_bundle_path" \
             -destination "platform=iOS Simulator,id=${simulator_id}" \
             CODE_SIGNING_ALLOWED=NO
+          test_status=$?
+          set -e
+          if [ "$test_status" -ne 0 ]; then
+            xcrun xcresulttool export attachments \
+              --path "$result_bundle_path" \
+              --output-path "$RUNNER_TEMP/NativeAppTestAttachments" \
+              --only-failures || true
+          fi
+          exit "$test_status"
+      - name: Upload native iOS test attachments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ios-test-attachments
+          path: ${{ runner.temp }}/NativeAppTestAttachments
+          if-no-files-found: ignore
