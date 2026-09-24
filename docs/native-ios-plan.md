@@ -60,6 +60,7 @@ Use SwiftUI for app screens and navigation. Keep network and storage logic outsi
 5. Build offline snapshots
    ├── Select source feed, story count, and bookmark inclusion
    ├── Persist stories, complete comment trees, articles, and image files
+   ├── Cap downloaded article images at 250 MiB per snapshot while keeping text and comments
    ├── Show progress; support cancel, partial data, update, and delete
    ├── Read the snapshot with the radio off; never leak live requests into it
    ├── Check what can continue when iOS backgrounds or terminates the app

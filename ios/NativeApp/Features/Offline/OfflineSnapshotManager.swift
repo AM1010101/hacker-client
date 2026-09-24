@@ -10,16 +10,19 @@ final class OfflineSnapshotManager: ObservableObject {
     private let manifestURL: URL
     private let client: HackerNewsClient
     private let articleExtractor: @MainActor (URL) async -> ExtractedOfflineArticle?
+    private let maxSavedImageBytes: Int
     private var downloadTask: Task<Void, Never>?
 
     init(
         storageRoot: URL? = nil,
         client: HackerNewsClient = HackerNewsClient(),
+        maxSavedImageBytes: Int = 250 * 1024 * 1024,
         articleExtractor: @escaping @MainActor (URL) async -> ExtractedOfflineArticle? = { url in
             await WebArticleExtractor().extract(url: url)
         }
     ) {
         self.client = client
+        self.maxSavedImageBytes = max(0, maxSavedImageBytes)
         self.articleExtractor = articleExtractor
         if let storageRoot {
             root = storageRoot
@@ -193,6 +196,7 @@ final class OfflineSnapshotManager: ObservableObject {
         let matches = regex.matches(in: html, range: NSRange(html.startIndex..., in: html)).reversed()
         var imageIndex = 0
         var imageBytes = 0
+        var remainingSnapshotImageBytes = max(0, maxSavedImageBytes - savedImageBytes(in: directory))
         for match in matches {
             try Task.checkCancellation()
             guard let fullRange = Range(match.range, in: html),
@@ -201,7 +205,7 @@ final class OfflineSnapshotManager: ObservableObject {
                   imageURL.scheme == "https" || imageURL.scheme == "http" else { continue }
             let prefix = String(html[fullRange.lowerBound..<sourceRange.lowerBound])
             let suffix = String(html[sourceRange.upperBound..<fullRange.upperBound])
-            if imageIndex >= 30 || imageBytes >= 20_000_000 {
+            if imageIndex >= 30 || imageBytes >= 20_000_000 || remainingSnapshotImageBytes == 0 {
                 html.replaceSubrange(fullRange, with: "")
                 continue
             }
@@ -211,6 +215,7 @@ final class OfflineSnapshotManager: ObservableObject {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       data.count <= 3_000_000,
+                      data.count <= remainingSnapshotImageBytes,
                       let mime = http.mimeType, mime.hasPrefix("image/") else { throw NativeAppError.invalidResponse }
                 let ext = imageURL.pathExtension.isEmpty ? "img" : imageURL.pathExtension
                 let fileName = "image-\(imageIndex).\(ext)"
@@ -218,6 +223,7 @@ final class OfflineSnapshotManager: ObservableObject {
                 html.replaceSubrange(fullRange, with: prefix + fileName + suffix)
                 imageIndex += 1
                 imageBytes += data.count
+                remainingSnapshotImageBytes -= data.count
             } catch {
                 html.replaceSubrange(fullRange, with: "")
             }
@@ -236,6 +242,15 @@ final class OfflineSnapshotManager: ObservableObject {
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(snapshot)
         try data.write(to: manifestURL, options: .atomic)
+    }
+
+    private func savedImageBytes(in directory: URL) -> Int {
+        guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        return files.reduce(0) { total, item in
+            guard let url = item as? URL, url.lastPathComponent.hasPrefix("image-"),
+                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return total }
+            return total + size
+        }
     }
 }
 

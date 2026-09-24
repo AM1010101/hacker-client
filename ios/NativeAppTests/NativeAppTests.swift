@@ -161,6 +161,32 @@ final class OfflineSnapshotManagerTests: XCTestCase {
         XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
     }
 
+    @MainActor
+    func testImageStorageLimitKeepsArticleTextAndComments() async throws {
+        FixtureURLProtocol.reset(responses: snapshotResponses())
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = OfflineSnapshotManager(
+            storageRoot: root,
+            client: HackerNewsClient(session: fixtureSession()),
+            maxSavedImageBytes: 0,
+            articleExtractor: { url in
+                ExtractedOfflineArticle(sourceURL: url, title: "Saved article", byline: "Author", html: "<p>Keep this text.</p><img src=\"https://example.com/image.jpg\">", plainText: "Keep this text.")
+            }
+        )
+
+        manager.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        for _ in 0..<500 {
+            if manager.snapshot?.isComplete == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertTrue(manager.snapshot?.isComplete == true)
+        XCTAssertEqual(manager.article(for: 101)?.plainText, "Keep this text.")
+        XCTAssertFalse(manager.article(for: 101)?.html.contains("<img") == true)
+        XCTAssertEqual(manager.comments(for: 101).map(\.id), [201, 202])
+    }
+
     private func snapshotResponses() throws -> [String: Data] {
         [
             "/v0/topstories.json": Data("[101]".utf8),
