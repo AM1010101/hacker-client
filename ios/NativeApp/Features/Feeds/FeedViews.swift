@@ -102,6 +102,7 @@ struct StoryRow: View {
     @State private var voteError: String?
     @State private var showAccount = false
     @State private var showStory = false
+    @State private var showDiscussion = false
 
     var body: some View {
         let currentStory = store.story(for: story.id) ?? story
@@ -150,12 +151,20 @@ struct StoryRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo upvote" : "Upvote")
-                NavigationLink(destination: DiscussionView(story: currentStory)) {
+                Button { showDiscussion = true } label: {
                     Label("\(currentStory.descendants ?? 0)", systemImage: "text.bubble")
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .background {
+                    NavigationLink(isActive: $showDiscussion) {
+                        DiscussionView(story: currentStory)
+                    } label: {
+                        EmptyView()
+                    }
+                    .hidden()
+                }
                 Button { store.toggleBookmark(currentStory) } label: {
                     Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
                         .foregroundColor(.primary)
