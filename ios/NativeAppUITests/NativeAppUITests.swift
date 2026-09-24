@@ -1,0 +1,46 @@
+import XCTest
+
+final class NativeAppAccessibilityUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+    }
+
+    @MainActor
+    func testPrimaryTabsPassAccessibilityAudit() throws {
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Feeds"].waitForExistence(timeout: 10))
+
+        auditCurrentScreen()
+        for tab in ["Search", "Saved", "Offline", "Settings"] {
+            let button = app.tabBars.buttons[tab]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(tab) tab")
+            button.tap()
+            auditCurrentScreen()
+        }
+    }
+
+    @MainActor
+    private func auditCurrentScreen() {
+        if #available(iOS 17.0, *) {
+            XCTAssertNoThrow(try app.performAccessibilityAudit())
+        }
+    }
+}
+
+final class NativeAppLaunchPerformanceUITests: XCTestCase {
+    @MainActor
+    func testApplicationLaunchDuration() throws {
+        let app = XCUIApplication()
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+
+        measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true)], options: options) {
+            app.launch()
+            XCTAssertTrue(app.tabBars.buttons["Feeds"].waitForExistence(timeout: 10))
+            app.terminate()
+        }
+    }
+}

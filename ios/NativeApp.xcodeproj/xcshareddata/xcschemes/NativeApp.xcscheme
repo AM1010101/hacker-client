@@ -8,12 +8,18 @@
       <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A1000000000000000000004B" BuildableName="NativeAppTests.xctest" BlueprintName="NativeAppTests" ReferencedContainer="container:NativeApp.xcodeproj"/>
       </BuildActionEntry>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000066" BuildableName="NativeAppUITests.xctest" BlueprintName="NativeAppUITests" ReferencedContainer="container:NativeApp.xcodeproj"/>
+      </BuildActionEntry>
     </BuildActionEntries>
   </BuildAction>
   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
     <Testables>
       <TestableReference skipped="NO">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A1000000000000000000004B" BuildableName="NativeAppTests.xctest" BlueprintName="NativeAppTests" ReferencedContainer="container:NativeApp.xcodeproj"/>
+      </TestableReference>
+      <TestableReference skipped="NO">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000066" BuildableName="NativeAppUITests.xctest" BlueprintName="NativeAppUITests" ReferencedContainer="container:NativeApp.xcodeproj"/>
       </TestableReference>
     </Testables>
   </TestAction>
