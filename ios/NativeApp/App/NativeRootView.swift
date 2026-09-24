@@ -23,6 +23,7 @@ struct NativeRootView: View {
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
+        .tint(Color(red: 0.0, green: 0.25, blue: 0.5))
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
     }
 }
