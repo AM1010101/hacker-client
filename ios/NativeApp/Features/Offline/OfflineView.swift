@@ -14,7 +14,7 @@ struct OfflineView: View {
                     HStack {
                         Text("Source feed")
                         Spacer()
-                        Text(sourceFeed.title).foregroundColor(.secondary)
+                        Text(sourceFeed.title).foregroundColor(.primary)
                     }
                     Picker("Story count", selection: $storyCount) {
                         ForEach([20, 50, 100, 200], id: \.self) { count in Text("\(count) stories").tag(count) }
