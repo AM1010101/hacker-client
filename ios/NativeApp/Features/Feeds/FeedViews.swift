@@ -118,6 +118,7 @@ struct StoryRow: View {
                     .foregroundColor(.primary)
             }
             .buttonStyle(.plain)
+            .tint(.primary)
             metadata
             .font(.caption)
             .foregroundColor(.primary)

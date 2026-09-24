@@ -1,6 +1,6 @@
 # Native iPhone build plan
 
-Goal: replace the Capacitor UI with a native iPhone app while preserving the behavior in [the feature tree](native-feature-tree.md). Build in the same repository. Keep the current app available until native feature parity is verified. The current Xcode project targets iOS 15; keep that minimum unless a separate product decision changes it.
+Goal: replace the Capacitor app with a native iPhone app that covers the features in [the feature tree](native-feature-tree.md). Build in the same repository as a clean replacement: do not preserve Capacitor internals, local data formats, or old app behavior that is not part of the feature tree. The Capacitor project is a temporary reference during development and can be removed at cutover.
 
 ## App structure
 
@@ -22,13 +22,13 @@ ios/NativeApp/
 └── ../NativeAppTests/    Service, refresh, account, storage, offline, and safety tests
 ```
 
-Use SwiftUI for app screens and navigation. Keep network and storage logic outside views. Use one source of truth for each story so feed counts, bookmarks, and discussion headers agree. Use native `URLSession` for requests. For the iOS 15 target, use Core Data or SQLite for saved item metadata and files for downloaded article images. Keep a small WebKit component for article extraction or HTML rendering where it earns its place; the surrounding app remains native.
+Use SwiftUI for app screens and navigation. Keep network and storage logic outside views. Use one source of truth for each story so feed counts, bookmarks, and discussion headers agree. Use native `URLSession` for requests. Choose a native persistence option for saved item metadata and files for downloaded article images; start with an empty native store and do not import Capacitor data. Keep a small WebKit component for article extraction or HTML rendering where it earns its place; the surrounding app remains native.
 
 ## Execution tree
 
 ```text
 1. Establish the native app and data contracts
-   ├── Add a separate native target and development bundle ID in this repo
+   ├── Add the native app target with a separate development bundle ID
    ├── Define Story, Comment, Feed, Article, and DownloadState models
    ├── Implement HN read and Algolia clients with fixture-based tests
    ├── Define cache policy: normal navigation may reuse data; refresh bypasses it
@@ -67,22 +67,22 @@ Use SwiftUI for app screens and navigation. Keep network and storage logic outsi
    └── Test interruption, restart, storage limits, and offline reading on device
 
 6. Release
-   ├── Start the native app with clean local data; do not migrate Capacitor preferences, bookmarks, votes, cookies, or IndexedDB snapshots
-   ├── Ask users to sign in to Hacker News again and download a new native offline snapshot
+   ├── Replace the Capacitor app with the native app using the production bundle ID
+   ├── Start with empty native app data; users sign in again and download new offline snapshots
    ├── Keep a separate Debug bundle ID; use the current app identity only for Release
    ├── Compare every branch of the feature tree against the native app
    ├── Run regression, accessibility, and performance checks on device
    └── Verify a clean install, sign-in, and new offline snapshot on device before release
 ```
 
-Work in step 3 can proceed in parallel after the shared models and clients settle. The account website client can also proceed alongside reading features. Offline depends on the storage and reader choices. The native app starts with clean local data; existing Capacitor data is not imported.
+Work in step 3 can proceed in parallel after the shared models and clients settle. The account website client can also proceed alongside reading features. Offline depends on the storage and reader choices. There is no dual-app support or local-data migration requirement.
 
 ## Verification and release gates
 
-- Run `npm test` to keep the current app's behavior baseline green during the rewrite.
+- Run the native unit, UI, accessibility, and performance checks for the replacement app. Keep relevant JavaScript tests while their code remains in use as a reference or service.
 - Build and launch Release on an iPhone simulator, then run `xcodebuild test -project ios/NativeApp.xcodeproj -scheme NativeApp -destination 'platform=iOS Simulator,name=<installed iPhone simulator>'` on macOS. Build and test on a physical iPhone before release. CI selects an installed iPhone simulator automatically.
 - Keep fixtures for HN items and refreshed feeds/discussions, Algolia hits, login pages, forms, vote links, bookmark persistence, offline restart/interruption, and reader HTML sanitization. Exercise live account actions separately because HN HTML can change.
-- Before release, verify a clean native install, sign-in to HN, and a newly downloaded offline snapshot. Existing Capacitor local data is not migrated.
+- Before release, verify a clean native install, sign-in to HN, and a newly downloaded offline snapshot.
 
 ## Main risks
 
