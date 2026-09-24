@@ -35,7 +35,9 @@ extension View {
     func avoidTabBarOverlap() -> some View {
         if #available(iOS 26.0, *) {
             safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: 84).accessibilityHidden(true)
+                Color(uiColor: .systemBackground)
+                    .frame(height: 84)
+                    .accessibilityHidden(true)
             }
         } else {
             self
