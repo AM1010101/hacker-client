@@ -115,7 +115,11 @@ struct StoryRow: View {
                 Text("▲ \(currentStory.score ?? 0)")
                 Text("by \(currentStory.by ?? "unknown")")
                 Text(currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
-                if let domain = currentStory.sourceDomain { Text(domain).lineLimit(1) }
+                if let domain = currentStory.sourceDomain {
+                    Text(domain)
+                        .lineLimit(1)
+                        .accessibilityLabel("Source: \(domain)")
+                }
             }
             .font(.caption)
             .foregroundColor(.primary)
