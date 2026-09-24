@@ -116,6 +116,10 @@ struct StoryRow: View {
                 Text("by \(currentStory.by ?? "unknown")")
                 Text(currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
                 if let domain = currentStory.sourceDomain { Text(domain).lineLimit(1) }
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+            HStack(spacing: 8) {
                 Spacer(minLength: 4)
                 Button {
                     guard account.isSignedIn else { showAccount = true; return }
@@ -145,8 +149,6 @@ struct StoryRow: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(store.bookmarkedIDs.contains(currentStory.id) ? "Remove saved story" : "Save story")
             }
-            .font(.caption)
-            .foregroundColor(.secondary)
         }
         .padding(.vertical, 5)
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
