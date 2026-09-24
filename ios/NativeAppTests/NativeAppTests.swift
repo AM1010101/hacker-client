@@ -203,6 +203,28 @@ final class OfflineSnapshotManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testSnapshotPreservesSourceFeedRankingOrder() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/v0/topstories.json": Data("[102,101]".utf8),
+            "/v0/item/102.json": Data(#"{"id":102,"by":"grace","title":"Ranked first","url":null,"text":"first","score":20,"time":1700000000,"descendants":0,"kids":[],"type":"story"}"#.utf8),
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json")),
+            "/v0/item/201.json": try Data(contentsOf: fixtureURL("comment-201", extension: "json"))
+        ])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
+
+        manager.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        for _ in 0..<500 {
+            if manager.snapshot?.isComplete == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertTrue(manager.snapshot?.isComplete == true)
+        XCTAssertEqual(manager.stories().map(\.id), [102, 101])
+    }
+
+    @MainActor
     func testBackgroundPauseKeepsDownloadedCommentsForResume() async throws {
         FixtureURLProtocol.reset(responses: try snapshotResponses())
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

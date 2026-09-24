@@ -52,7 +52,7 @@ final class OfflineSnapshotManager: ObservableObject {
         }
     }
 
-    func stories() -> [Story] { snapshot?.stories.sorted { ($0.time ?? 0) > ($1.time ?? 0) } ?? [] }
+    func stories() -> [Story] { snapshot?.stories ?? [] }
     func comments(for parentID: Int) -> [Comment] { snapshot?.commentsByParent[parentID] ?? [] }
     func article(for storyID: Int) -> OfflineArticle? { snapshot?.articlesByStory[storyID] }
     func articleFileURL(for storyID: Int) -> URL? {
