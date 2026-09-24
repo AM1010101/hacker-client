@@ -122,7 +122,7 @@ struct StoryRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { showStory = true } label: {
                 Text("\(rank). \(currentStory.title)")
-                    .font(.body)
+                    .font(.headline)
                     .multilineTextAlignment(.leading)
                     .foregroundColor(.primary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
