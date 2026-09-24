@@ -80,7 +80,7 @@ Work in step 3 can proceed in parallel after the shared models and clients settl
 ## Verification and release gates
 
 - Run `npm test` to keep the current app's behavior baseline green during the rewrite.
-- Run `xcodebuild test -project ios/NativeApp.xcodeproj -scheme NativeApp -destination 'platform=iOS Simulator,name=<installed iPhone simulator>'` on macOS, then build and test on a physical iPhone before release. CI selects an installed iPhone simulator automatically.
+- Build Release and run `xcodebuild test -project ios/NativeApp.xcodeproj -scheme NativeApp -destination 'platform=iOS Simulator,name=<installed iPhone simulator>'` on macOS, then build and test on a physical iPhone before release. CI selects an installed iPhone simulator automatically.
 - Keep fixtures for HN items and refreshed feeds/discussions, Algolia hits, login pages, forms, vote links, bookmark persistence, offline restart/interruption, and reader HTML sanitization. Exercise live account actions separately because HN HTML can change.
 - Before release, verify a clean native install, sign-in to HN, and a newly downloaded offline snapshot. Existing Capacitor local data is not migrated.
 
