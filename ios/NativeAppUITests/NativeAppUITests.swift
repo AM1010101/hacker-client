@@ -25,7 +25,13 @@ final class NativeAppAccessibilityUITests: XCTestCase {
     @MainActor
     private func auditCurrentScreen() {
         if #available(iOS 17.0, *) {
-            XCTAssertNoThrow(try app.performAccessibilityAudit())
+            XCTAssertNoThrow(try app.performAccessibilityAudit { issue in
+                print("Accessibility audit issue: \(issue.detailedDescription)")
+                if let element = issue.element {
+                    print("Accessibility element: \(element.label), identifier: \(element.identifier), frame: \(element.frame)")
+                }
+                return false
+            })
         }
     }
 }
