@@ -30,7 +30,7 @@ final class NativeAppAccessibilityUITests: XCTestCase {
                 if let element = issue.element {
                     print("Accessibility element: \(element.label), identifier: \(element.identifier), frame: \(element.frame)")
                 }
-                let attachment = XCTAttachment(screenshot: app.screenshot())
+                let attachment = XCTAttachment(screenshot: self.app.screenshot())
                 attachment.name = "Accessibility audit failure screen"
                 attachment.lifetime = .keepAlways
                 XCTContext.runActivity(named: "Capture accessibility audit screen") { activity in
