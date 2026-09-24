@@ -29,18 +29,3 @@ struct NativeRootView: View {
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
     }
 }
-
-extension View {
-    @ViewBuilder
-    func avoidTabBarOverlap() -> some View {
-        if #available(iOS 26.0, *) {
-            safeAreaInset(edge: .bottom, spacing: 0) {
-                Color(uiColor: .systemBackground)
-                    .frame(height: 84)
-                    .accessibilityHidden(true)
-            }
-        } else {
-            self
-        }
-    }
-}
