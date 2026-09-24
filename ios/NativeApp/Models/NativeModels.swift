@@ -1,0 +1,83 @@
+import Foundation
+
+enum FeedKind: String, CaseIterable, Identifiable {
+    case top
+    case new
+    case best
+    case ask
+    case show
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    var endpoint: String {
+        switch self {
+        case .top: return "topstories"
+        case .new: return "newstories"
+        case .best: return "beststories"
+        case .ask: return "askstories"
+        case .show: return "showstories"
+        }
+    }
+}
+
+struct Story: Codable, Identifiable, Hashable {
+    let id: Int
+    var by: String?
+    var title: String
+    var url: URL?
+    var text: String?
+    var score: Int?
+    var time: Int?
+    var descendants: Int?
+    var kids: [Int]?
+    var type: String?
+    var deleted: Bool?
+    var dead: Bool?
+
+    var isTextPost: Bool { url == nil && text != nil }
+}
+
+struct Comment: Codable, Identifiable, Hashable {
+    let id: Int
+    var by: String?
+    var text: String?
+    var time: Int?
+    var kids: [Int]?
+    var deleted: Bool?
+    var dead: Bool?
+
+    var isVisible: Bool { deleted != true && dead != true }
+}
+
+struct AlgoliaHit: Decodable, Identifiable {
+    let objectID: String
+    let title: String?
+    let url: URL?
+    let author: String?
+    let points: Int?
+    let createdAtI: Int?
+    let numComments: Int?
+
+    var id: String { objectID }
+}
+
+struct AlgoliaResponse: Decodable {
+    let hits: [AlgoliaHit]
+    let page: Int
+    let nbPages: Int
+}
+
+enum NativeAppError: LocalizedError {
+    case invalidResponse
+    case httpStatus(Int)
+    case itemUnavailable(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidResponse: return "The server returned an invalid response."
+        case .httpStatus(let status): return "The server returned HTTP \(status)."
+        case .itemUnavailable(let id): return "Hacker News item \(id) is unavailable."
+        }
+    }
+}

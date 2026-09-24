@@ -1,0 +1,98 @@
+import Foundation
+
+struct HackerNewsClient {
+    private let session: URLSession
+    private let decoder: JSONDecoder
+    private let firebaseRoot = URL(string: "https://hacker-news.firebaseio.com/v0/")!
+    private let algoliaRoot = URL(string: "https://hn.algolia.com/api/v1/")!
+
+    init(session: URLSession = .shared) {
+        self.session = session
+        self.decoder = JSONDecoder()
+    }
+
+    func fetchFeedIDs(_ feed: FeedKind) async throws -> [Int] {
+        let url = firebaseRoot.appendingPathComponent("\(feed.endpoint).json")
+        return try await get(url, as: [Int].self)
+    }
+
+    func fetchStory(id: Int) async throws -> Story {
+        let url = firebaseRoot.appendingPathComponent("item/\(id).json")
+        guard let story = try await getOptional(url, as: Story.self) else {
+            throw NativeAppError.itemUnavailable(id)
+        }
+        return story
+    }
+
+    func fetchComment(id: Int) async throws -> Comment? {
+        let url = firebaseRoot.appendingPathComponent("item/\(id).json")
+        return try await getOptional(url, as: Comment.self)
+    }
+
+    func fetchStories(ids: [Int]) async throws -> [Story] {
+        try await withThrowingTaskGroup(of: (Int, Story?).self) { group in
+            for (index, id) in ids.enumerated() {
+                group.addTask {
+                    do { return (index, try await fetchStory(id: id)) }
+                    catch { return (index, nil) }
+                }
+            }
+            var indexed: [(Int, Story)] = []
+            for try await (index, story) in group {
+                if let story { indexed.append((index, story)) }
+            }
+            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    func fetchComments(ids: [Int]) async throws -> [Comment] {
+        try await withThrowingTaskGroup(of: (Int, Comment?).self) { group in
+            for (index, id) in ids.enumerated() {
+                group.addTask {
+                    do { return (index, try await fetchComment(id: id)) }
+                    catch { return (index, nil) }
+                }
+            }
+            var indexed: [(Int, Comment)] = []
+            for try await (index, comment) in group {
+                if let comment { indexed.append((index, comment)) }
+            }
+            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    func search(_ query: String, page: Int = 0) async throws -> AlgoliaResponse {
+        var components = URLComponents(url: algoliaRoot.appendingPathComponent("search"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "tags", value: "story"),
+            URLQueryItem(name: "page", value: String(page))
+        ]
+        return try await get(components.url!, as: AlgoliaResponse.self)
+    }
+
+    func themedStories(_ tag: String, page: Int = 0) async throws -> AlgoliaResponse {
+        var components = URLComponents(url: algoliaRoot.appendingPathComponent("search_by_date"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "query", value: tag),
+            URLQueryItem(name: "tags", value: "story"),
+            URLQueryItem(name: "page", value: String(page))
+        ]
+        return try await get(components.url!, as: AlgoliaResponse.self)
+    }
+
+    private func get<T: Decodable>(_ url: URL, as type: T.Type) async throws -> T {
+        guard let value = try await getOptional(url, as: type) else { throw NativeAppError.invalidResponse }
+        return value
+    }
+
+    private func getOptional<T: Decodable>(_ url: URL, as type: T.Type) async throws -> T? {
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw NativeAppError.invalidResponse }
+        guard (200..<300).contains(response.statusCode) else { throw NativeAppError.httpStatus(response.statusCode) }
+        if data.isEmpty || data == Data("null".utf8) { return nil }
+        return try decoder.decode(type, from: data)
+    }
+}
