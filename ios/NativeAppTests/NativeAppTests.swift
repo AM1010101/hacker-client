@@ -163,7 +163,7 @@ final class OfflineSnapshotManagerTests: XCTestCase {
 
     @MainActor
     func testImageStorageLimitKeepsArticleTextAndComments() async throws {
-        FixtureURLProtocol.reset(responses: snapshotResponses())
+        FixtureURLProtocol.reset(responses: try snapshotResponses())
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = OfflineSnapshotManager(
