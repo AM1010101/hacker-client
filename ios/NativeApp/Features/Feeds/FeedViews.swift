@@ -122,14 +122,6 @@ struct StoryRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background {
-                NavigationLink(isActive: $showStory) {
-                    StoryOpeningView(story: currentStory)
-                } label: {
-                    EmptyView()
-                }
-                .hidden()
-            }
             metadata
             .font(.caption)
             .foregroundColor(.primary)
@@ -157,13 +149,16 @@ struct StoryRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background {
-                    NavigationLink(isActive: $showDiscussion) {
+                .sheet(isPresented: $showDiscussion) {
+                    NavigationView {
                         DiscussionView(story: currentStory)
-                    } label: {
-                        EmptyView()
+                            .toolbar {
+                                ToolbarItem(placement: .navigationBarLeading) {
+                                    Button("Done") { showDiscussion = false }
+                                }
+                            }
                     }
-                    .hidden()
+                    .navigationViewStyle(.stack)
                 }
                 Button { store.toggleBookmark(currentStory) } label: {
                     Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
@@ -181,6 +176,17 @@ struct StoryRow: View {
         } message: { Text(voteError ?? "Please try again.") }
         .sheet(isPresented: $showAccount) {
             NavigationView { AccountView() }.environmentObject(account)
+        }
+        .sheet(isPresented: $showStory) {
+            NavigationView {
+                StoryOpeningView(story: currentStory)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button("Done") { showStory = false }
+                        }
+                    }
+            }
+            .navigationViewStyle(.stack)
         }
     }
 }
