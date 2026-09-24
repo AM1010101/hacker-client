@@ -11,15 +11,15 @@ final class NativeAppAccessibilityUITests: XCTestCase {
     @MainActor
     func testPrimaryTabsPassAccessibilityAudit() throws {
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Feeds"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["tab-feeds"].waitForExistence(timeout: 10))
 
         var failures: [String] = []
         auditCurrentScreen(named: "Feeds", failures: &failures)
-        for tab in ["Search", "Saved", "Offline", "Settings"] {
-            let button = app.tabBars.buttons[tab]
-            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(tab) tab")
+        for (identifier, title) in [("tab-search", "Search"), ("tab-saved", "Saved"), ("tab-offline", "Offline"), ("tab-settings", "Settings")] {
+            let button = app.buttons[identifier]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(title) tab")
             button.tap()
-            auditCurrentScreen(named: tab, failures: &failures)
+            auditCurrentScreen(named: title, failures: &failures)
         }
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
     }
@@ -66,7 +66,7 @@ final class NativeAppLaunchPerformanceUITests: XCTestCase {
 
         measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true)], options: options) {
             app.launch()
-            XCTAssertTrue(app.tabBars.buttons["Feeds"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["tab-feeds"].waitForExistence(timeout: 10))
             app.terminate()
         }
     }
