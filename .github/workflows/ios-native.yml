@@ -34,15 +34,22 @@ jobs:
       - name: Build Release and test the native iOS app
         run: |
           simulator_id="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; runtimes=json.load(sys.stdin)["devices"].values(); print(next(d["udid"] for runtime in runtimes for d in runtime if d["isAvailable"] and d["name"].startswith("iPhone")))')"
+          derived_data_path="$RUNNER_TEMP/NativeAppDerivedData"
           xcodebuild build \
             -project ios/NativeApp.xcodeproj \
             -scheme NativeApp \
             -configuration Release \
+            -derivedDataPath "$derived_data_path" \
             -destination "platform=iOS Simulator,id=${simulator_id}" \
             CODE_SIGNING_ALLOWED=NO
+          xcrun simctl boot "$simulator_id" 2>/dev/null || true
+          xcrun simctl bootstatus "$simulator_id" -b
+          xcrun simctl install "$simulator_id" "$derived_data_path/Build/Products/Release-iphonesimulator/NativeApp.app"
+          xcrun simctl launch "$simulator_id" com.scratchpad.hackerclient
           xcodebuild test \
             -project ios/NativeApp.xcodeproj \
             -scheme NativeApp \
             -configuration Debug \
+            -derivedDataPath "$derived_data_path" \
             -destination "platform=iOS Simulator,id=${simulator_id}" \
             CODE_SIGNING_ALLOWED=NO
