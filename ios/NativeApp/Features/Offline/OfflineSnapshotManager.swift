@@ -83,7 +83,16 @@ final class OfflineSnapshotManager: ObservableObject {
             try persist(working)
             let ids = try await client.fetchFeedIDs(feed)
             try Task.checkCancellation()
-            var stories = try await client.fetchStoriesStrict(ids: Array(ids.prefix(count)))
+            var stories: [Story] = []
+            let selectedIDs = Array(ids.prefix(count))
+            for start in stride(from: 0, to: selectedIDs.count, by: 20) {
+                try Task.checkCancellation()
+                let end = min(start + 20, selectedIDs.count)
+                stories.append(contentsOf: try await client.fetchStoriesStrict(ids: Array(selectedIDs[start..<end])))
+                working.stories = stories
+                snapshot = working
+                try persist(working)
+            }
             if includeBookmarks {
                 let existingIDs = Set(stories.map(\.id))
                 stories.append(contentsOf: bookmarks.filter { !existingIDs.contains($0.id) })
@@ -175,7 +184,7 @@ final class OfflineSnapshotManager: ObservableObject {
             try Task.checkCancellation()
             guard let fullRange = Range(match.range, in: html),
                   let sourceRange = Range(match.range(at: 2), in: html),
-                  let imageURL = URL(string: String(html[sourceRange]), relativeTo: URL(string: "https://news.ycombinator.com"))?.absoluteURL,
+                  let imageURL = URL(string: String(html[sourceRange]), relativeTo: extracted.sourceURL)?.absoluteURL,
                   imageURL.scheme == "https" || imageURL.scheme == "http" else { continue }
             let prefix = String(html[fullRange.lowerBound..<sourceRange.lowerBound])
             let suffix = String(html[sourceRange.upperBound..<fullRange.upperBound])
@@ -202,15 +211,16 @@ final class OfflineSnapshotManager: ObservableObject {
         }
 
         html = html.replacingOccurrences(of: #"(?is)<script\b[^>]*>.*?</script\s*>"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link)\b[^>]*/?>"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link|svg)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link|svg)\b[^>]*/?>"#, with: "", options: .regularExpression)
         html = html.replacingOccurrences(of: #"(?i)\s+on[a-z]+\s*=\s*([\"']).*?\1"#, with: "", options: .regularExpression)
         html = html.replacingOccurrences(of: #"(?i)\s+(srcset|poster|style)\s*=\s*([\"']).*?\2"#, with: "", options: .regularExpression)
         html = html.replacingOccurrences(of: #"(?i)\s+src\s*=\s*[\"'](https?:|//|data:|file:)[^\"']*[\"']"#, with: "", options: .regularExpression)
-        let safeHTML = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(html)</body></html>"
+        let byline = extracted.byline.isEmpty ? "" : "<div class=\"reader-byline\">\(escapeOfflineHTML(extracted.byline))</div>"
+        let safeHTML = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}.reader-byline{color:#777;font-size:.92em;margin:0 0 20px}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(byline)\(html)</body></html>"
         let htmlFile = storyDirectory.appendingPathComponent("index.html")
         try Data(safeHTML.utf8).write(to: htmlFile, options: .atomic)
-        return OfflineArticle(title: extracted.title, html: safeHTML, plainText: extracted.plainText, relativeHTMLPath: "articles/\(storyID)/index.html")
+        return OfflineArticle(title: extracted.title, byline: extracted.byline, html: safeHTML, plainText: extracted.plainText, relativeHTMLPath: "articles/\(storyID)/index.html")
     }
 
     private func persist(_ snapshot: OfflineSnapshot) throws {
@@ -219,4 +229,12 @@ final class OfflineSnapshotManager: ObservableObject {
         let data = try encoder.encode(snapshot)
         try data.write(to: manifestURL, options: .atomic)
     }
+}
+
+private func escapeOfflineHTML(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "'", with: "&#39;")
 }

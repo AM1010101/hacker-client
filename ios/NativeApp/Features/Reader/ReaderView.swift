@@ -3,7 +3,7 @@ import WebKit
 import UIKit
 
 private enum ArticleSessionCache {
-    struct Entry { let title: String; let html: String; let plainText: String }
+    struct Entry { let title: String; let byline: String; let html: String; let plainText: String }
     static var entries: [URL: Entry] = [:]
 
     static func save(_ entry: Entry, for url: URL) {
@@ -18,24 +18,26 @@ struct ReaderView: View {
     @State private var articleHTML: String?
     @State private var articlePlainText: String?
     @State private var extractedTitle: String?
+    @State private var extractedByline: String?
     @State private var isLoading = true
     @State private var extractionFailed = false
     @Environment(\.openURL) private var openURL
 
-    init(story: Story, offlineHTMLURL: URL? = nil, offlinePlainText: String? = nil) {
+    init(story: Story, offlineHTMLURL: URL? = nil, offlineTitle: String? = nil, offlineByline: String? = nil, offlinePlainText: String? = nil) {
         self.story = story
         self.offlineHTMLURL = offlineHTMLURL
         let cached = offlineHTMLURL == nil ? story.url.flatMap { ArticleSessionCache.entries[$0] } : nil
         _articleHTML = State(initialValue: cached?.html)
         _articlePlainText = State(initialValue: offlinePlainText ?? cached?.plainText)
-        _extractedTitle = State(initialValue: cached?.title)
+        _extractedTitle = State(initialValue: offlineTitle ?? cached?.title)
+        _extractedByline = State(initialValue: offlineByline ?? cached?.byline)
         _isLoading = State(initialValue: offlineHTMLURL == nil)
     }
 
     var body: some View {
         Group {
             if let url = story.url {
-                ReaderWebView(url: url, offlineHTMLURL: offlineHTMLURL, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, isLoading: $isLoading, extractionFailed: $extractionFailed)
+                ReaderWebView(url: url, offlineHTMLURL: offlineHTMLURL, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, extractedByline: $extractedByline, isLoading: $isLoading, extractionFailed: $extractionFailed)
                     .overlay(alignment: .top) {
                         if extractionFailed {
                             HStack {
@@ -83,6 +85,7 @@ private struct ReaderWebView: UIViewRepresentable {
     @Binding var articleHTML: String?
     @Binding var articlePlainText: String?
     @Binding var extractedTitle: String?
+    @Binding var extractedByline: String?
     @Binding var isLoading: Bool
     @Binding var extractionFailed: Bool
 
@@ -137,7 +140,7 @@ private struct ReaderWebView: UIViewRepresentable {
               try {
                 const parsed = new Readability(document.cloneNode(true)).parse();
                 if (!parsed || !parsed.content) return null;
-                return {title: parsed.title || document.title, content: parsed.content, text: parsed.textContent || ''};
+                return {title: parsed.title || document.title, byline: parsed.byline || '', content: parsed.content, text: parsed.textContent || ''};
               } catch (_) { return null; }
             })()
             """
@@ -150,11 +153,13 @@ private struct ReaderWebView: UIViewRepresentable {
                         return
                     }
                     self.parent.extractedTitle = result["title"]
+                    self.parent.extractedByline = result["byline"]
                     self.parent.articlePlainText = result["text"]
-                    let html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(content)</body></html>"
+                    let byline = result["byline"].map { "<div class=\"reader-byline\">\(escapeHTML($0))</div>" } ?? ""
+                    let html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}.reader-byline{color:#777;font-size:.92em;margin:0 0 20px}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(byline)\(content)</body></html>"
                     self.parent.articleHTML = html
                     if let url = self.parent.url, let title = result["title"], let text = result["text"] {
-                        ArticleSessionCache.save(ArticleSessionCache.Entry(title: title, html: html, plainText: text), for: url)
+                        ArticleSessionCache.save(ArticleSessionCache.Entry(title: title, byline: result["byline"] ?? "", html: html, plainText: text), for: url)
                     }
                 }
             }
@@ -181,6 +186,14 @@ private struct ReaderWebView: UIViewRepresentable {
             parent.extractionFailed = true
         }
     }
+}
+
+private func escapeHTML(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "'", with: "&#39;")
 }
 
 struct ShareButton: View {

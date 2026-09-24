@@ -2,17 +2,22 @@ import SwiftUI
 
 struct NativeRootView: View {
     @AppStorage("native.appearance") private var appearance = "System"
+    @EnvironmentObject private var store: AppStore
 
     var body: some View {
         TabView {
             FeedRootView()
                 .tabItem { Label("Feeds", systemImage: "list.number") }
-            SavedStoriesView()
-                .tabItem { Label("Saved", systemImage: "bookmark") }
+            if store.showSavedTab {
+                SavedStoriesView()
+                    .tabItem { Label("Saved", systemImage: "bookmark") }
+            }
             SearchView()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
-            OfflineView()
-                .tabItem { Label("Offline", systemImage: "arrow.down.circle") }
+            if store.showOfflineTab {
+                OfflineView()
+                    .tabItem { Label("Offline", systemImage: "arrow.down.circle") }
+            }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
@@ -140,6 +145,8 @@ struct SettingsView: View {
                     }
                     Text("Top is always available. Pull down on a feed to refresh current stories and reply counts.")
                         .font(.footnote).foregroundColor(.secondary)
+                    Toggle("Saved tab", isOn: Binding(get: { store.showSavedTab }, set: store.setSavedTabVisible))
+                    Toggle("Offline tab", isOn: Binding(get: { store.showOfflineTab }, set: store.setOfflineTabVisible))
                 }
             }
             .navigationTitle("Settings")

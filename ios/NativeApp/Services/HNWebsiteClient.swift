@@ -8,7 +8,7 @@ struct HNWebsiteClient {
 
     func login(username: String, password: String) async throws -> String {
         let html = try await postForm("/login", fields: ["acct": username, "pw": password, "goto": "news"])
-        if let user = loggedInUser(in: html) { return user }
+        if let user = HNHTMLParser.loggedInUser(in: html) { return user }
         if html.range(of: "Bad login", options: .caseInsensitive) != nil {
             throw NativeAppError.account("Incorrect username or password.")
         }
@@ -18,12 +18,12 @@ struct HNWebsiteClient {
 
     func whoAmI() async throws -> String {
         let html = try await get("/news", cache: .reloadIgnoringLocalCacheData)
-        guard let user = loggedInUser(in: html) else { throw NativeAppError.account("Hacker News session has expired.") }
+        guard let user = HNHTMLParser.loggedInUser(in: html) else { throw NativeAppError.account("Hacker News session has expired.") }
         return user
     }
 
     func logout() async {
-        if let html = try? await get("/news"), let href = anchorHref(in: html, id: "logout") {
+        if let html = try? await get("/news"), let href = HNHTMLParser.anchorHref(in: html, id: "logout") {
             _ = try? await get(href)
         }
         if let cookies = HTTPCookieStorage.shared.cookies(for: root) {
@@ -33,10 +33,10 @@ struct HNWebsiteClient {
 
     func vote(itemID: Int, wantUpvoted: Bool) async throws -> Bool {
         let page = try await get("/item?id=\(itemID)", cache: .reloadIgnoringLocalCacheData)
-        let isUpvoted = anchorHref(in: page, id: "un_\(itemID)") != nil
+        let isUpvoted = HNHTMLParser.anchorHref(in: page, id: "un_\(itemID)") != nil
         if isUpvoted == wantUpvoted { return isUpvoted }
         let linkID = wantUpvoted ? "up_\(itemID)" : "un_\(itemID)"
-        guard let href = anchorHref(in: page, id: linkID),
+        guard let href = HNHTMLParser.anchorHref(in: page, id: linkID),
               let url = URL(string: href, relativeTo: root)?.absoluteURL,
               url.scheme == "https",
               url.host == root.host,
@@ -44,12 +44,12 @@ struct HNWebsiteClient {
               URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value == String(itemID),
               URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "how" })?.value == (wantUpvoted ? "up" : "un"),
               URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "auth" })?.value?.isEmpty == false else {
-            if loggedInUser(in: page) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
+            if HNHTMLParser.loggedInUser(in: page) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
             throw NativeAppError.account("Hacker News did not provide a valid vote link.")
         }
         _ = try await get(url.path + "?" + (URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""))
         let confirmedPage = try await get("/item?id=\(itemID)", cache: .reloadIgnoringLocalCacheData)
-        let confirmed = anchorHref(in: confirmedPage, id: "un_\(itemID)") != nil
+        let confirmed = HNHTMLParser.anchorHref(in: confirmedPage, id: "un_\(itemID)") != nil
         guard confirmed == wantUpvoted else { throw NativeAppError.account("Hacker News did not confirm the vote.") }
         return confirmed
     }
@@ -57,8 +57,8 @@ struct HNWebsiteClient {
     func postComment(parentID: Int, text: String, isReply: Bool) async throws {
         let formPage = isReply ? "/reply?id=\(parentID)" : "/item?id=\(parentID)"
         let html = try await get(formPage)
-        guard let hmac = inputValue(in: html, name: "hmac") else {
-            if loggedInUser(in: html) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
+        guard let hmac = HNHTMLParser.inputValue(in: html, name: "hmac") else {
+            if HNHTMLParser.loggedInUser(in: html) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
             throw NativeAppError.account("Could not load the comment form.")
         }
         let result = try await postForm("/comment", fields: [
@@ -71,8 +71,8 @@ struct HNWebsiteClient {
 
     func submitStory(title: String, url: String, text: String) async throws {
         let page = try await get("/submit")
-        guard let fnid = inputValue(in: page, name: "fnid") else {
-            if loggedInUser(in: page) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
+        guard let fnid = HNHTMLParser.inputValue(in: page, name: "fnid") else {
+            if HNHTMLParser.loggedInUser(in: page) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
             throw NativeAppError.account("Could not load the submission form.")
         }
         var fields = ["fnid": fnid, "fnop": "submit-page", "title": title]
@@ -112,49 +112,6 @@ struct HNWebsiteClient {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func loggedInUser(in html: String) -> String? {
-        guard let tag = firstMatch(in: html, pattern: #"<a\b[^>]*\bid=[\"']me[\"'][^>]*>"#),
-              let href = attribute("href", in: tag),
-              let components = URLComponents(string: "https://news.ycombinator.com/\(href)"),
-              components.path.hasSuffix("user"),
-              let name = components.queryItems?.first(where: { $0.name == "id" })?.value else { return nil }
-        return name
-    }
-
-    private func anchorHref(in html: String, id: String) -> String? {
-        let escapedID = NSRegularExpression.escapedPattern(for: id)
-        guard let tag = firstMatch(in: html, pattern: #"<a\b(?=[^>]*\bid=[\"']"# + escapedID + #"[\"'])[^>]*>"#) else { return nil }
-        return attribute("href", in: tag)
-    }
-
-    private func inputValue(in html: String, name: String) -> String? {
-        let escapedName = NSRegularExpression.escapedPattern(for: name)
-        guard let tag = firstMatch(in: html, pattern: #"<input\b(?=[^>]*\bname=[\"']"# + escapedName + #"[\"'])[^>]*>"#) else { return nil }
-        return attribute("value", in: tag)
-    }
-
-    private func attribute(_ name: String, in tag: String) -> String? {
-        let escapedName = NSRegularExpression.escapedPattern(for: name)
-        guard let value = firstCapture(in: tag, pattern: #"\b"# + escapedName + #"\s*=\s*[\"']([^\"']*)[\"']"#) else { return nil }
-        return value.replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&#x2F;", with: "/")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-    }
-
-    private func firstMatch(in text: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(match.range, in: text) else { return nil }
-        return String(text[range])
-    }
-
-    private func firstCapture(in text: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              match.numberOfRanges > 1,
-              let range = Range(match.range(at: 1), in: text) else { return nil }
-        return String(text[range])
-    }
 }
 
 extension NativeAppError {

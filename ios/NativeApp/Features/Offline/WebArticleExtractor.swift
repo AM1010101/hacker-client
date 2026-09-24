@@ -2,7 +2,9 @@ import Foundation
 import WebKit
 
 struct ExtractedOfflineArticle {
+    var sourceURL: URL
     var title: String
+    var byline: String
     var html: String
     var plainText: String
 }
@@ -39,7 +41,7 @@ final class WebArticleExtractor: NSObject, WKNavigationDelegate {
         (() => {
           try {
             const article = new Readability(document.cloneNode(true)).parse();
-            return article && article.content ? {title: article.title || document.title, html: article.content, text: article.textContent || ''} : null;
+            return article && article.content ? {title: article.title || document.title, byline: article.byline || '', html: article.content, text: article.textContent || ''} : null;
           } catch (_) { return null; }
         })()
         """
@@ -47,7 +49,7 @@ final class WebArticleExtractor: NSObject, WKNavigationDelegate {
             guard let self else { return }
             let article: ExtractedOfflineArticle?
             if let result = value as? [String: String], let html = result["html"] {
-                article = ExtractedOfflineArticle(title: result["title"] ?? "Article", html: html, plainText: result["text"] ?? "")
+                article = ExtractedOfflineArticle(sourceURL: self.webView?.url ?? URL(string: "https://news.ycombinator.com")!, title: result["title"] ?? "Article", byline: result["byline"] ?? "", html: html, plainText: result["text"] ?? "")
             } else { article = nil }
             self.finish(article)
         }

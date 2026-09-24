@@ -79,6 +79,7 @@ struct AlgoliaResponse: Decodable {
 
 struct OfflineArticle: Codable {
     var title: String
+    var byline: String?
     var html: String
     var plainText: String
     var relativeHTMLPath: String

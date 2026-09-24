@@ -73,6 +73,13 @@ struct DiscussionView: View {
                         Text("by \(currentStory.by ?? "unknown")")
                         Spacer()
                         Label("\(currentStory.descendants ?? comments.count)", systemImage: "text.bubble")
+                        if !isOffline {
+                            Button { store.toggleBookmark(currentStory) } label: {
+                                Image(systemName: store.bookmarks[currentStory.id] == nil ? "bookmark" : "bookmark.fill")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(store.bookmarks[currentStory.id] == nil ? "Save story" : "Remove saved story")
+                        }
                     }
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -327,8 +334,8 @@ private struct HTMLTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         var renderedHTML = html
         if isOffline {
-            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
-            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source)\b[^>]*/?>"#, with: "", options: .regularExpression)
+            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source|svg)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source|svg)\b[^>]*/?>"#, with: "", options: .regularExpression)
             renderedHTML = renderedHTML.replacingOccurrences(of: #"(?i)\s+(src|srcset|style)\s*=\s*([\"']).*?\2"#, with: "", options: .regularExpression)
         }
         view.attributedText = (try? NSAttributedString(

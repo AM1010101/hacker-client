@@ -103,7 +103,7 @@ private struct OfflineStoryDestination: View {
         if story.isTextPost || story.url == nil {
             DiscussionView(story: story, isOffline: true)
         } else if let article = offline.article(for: story.id), let fileURL = offline.articleFileURL(for: story.id) {
-            ReaderView(story: story, offlineHTMLURL: fileURL, offlinePlainText: article.plainText)
+            ReaderView(story: story, offlineHTMLURL: fileURL, offlineTitle: article.title, offlineByline: article.byline, offlinePlainText: article.plainText)
         } else {
             VStack(spacing: 12) {
                 Image(systemName: "doc.text.magnifyingglass").font(.largeTitle)

@@ -28,6 +28,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
     @Published private(set) var bookmarks: [Int: Story] = [:]
     @Published private(set) var visibleFeeds: Set<FeedKind> = Set(FeedKind.allCases)
+    @Published private(set) var showSavedTab = true
+    @Published private(set) var showOfflineTab = true
     @Published private(set) var scrollAnchors: [FeedKind: Int] = [:]
 
     private let client = HackerNewsClient()
@@ -43,7 +45,11 @@ final class AppStore: ObservableObject {
         if let savedFeeds = UserDefaults.standard.stringArray(forKey: "native.visibleFeeds") {
             visibleFeeds = Set(savedFeeds.compactMap(FeedKind.init(rawValue:)))
             visibleFeeds.insert(.top)
+        } else {
+            visibleFeeds = Set(FeedKind.allCases)
         }
+        showSavedTab = UserDefaults.standard.object(forKey: "native.showSaved") as? Bool ?? true
+        showOfflineTab = UserDefaults.standard.object(forKey: "native.showOffline") as? Bool ?? true
     }
 
     var stories: [Story] { feedStates[selectedFeed]?.stories ?? [] }
@@ -140,6 +146,16 @@ final class AppStore: ObservableObject {
         UserDefaults.standard.set(visibleFeeds.map(\.rawValue), forKey: "native.visibleFeeds")
     }
 
+    func setSavedTabVisible(_ visible: Bool) {
+        showSavedTab = visible
+        UserDefaults.standard.set(visible, forKey: "native.showSaved")
+    }
+
+    func setOfflineTabVisible(_ visible: Bool) {
+        showOfflineTab = visible
+        UserDefaults.standard.set(visible, forKey: "native.showOffline")
+    }
+
     func setScrollAnchor(_ storyID: Int, for feed: FeedKind) { scrollAnchors[feed] = storyID }
 
     private func filteredIDs(_ hits: [AlgoliaHit], for feed: FeedKind) -> [Int] {
@@ -208,7 +224,13 @@ struct FeedRootView: View {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Menu {
                             ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
-                                Button(feed.title) { Task { await store.select(feed) } }
+                                Button(feed.title) {
+                                    if store.selectedFeed == feed, let first = store.stories.first {
+                                        withAnimation { scrollProxy.scrollTo(first.id, anchor: .top) }
+                                    } else {
+                                        Task { await store.select(feed) }
+                                    }
+                                }
                             }
                         } label: {
                             Label(store.selectedFeed.title, systemImage: "line.3.horizontal.decrease")

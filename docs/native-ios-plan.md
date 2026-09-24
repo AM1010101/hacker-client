@@ -18,7 +18,7 @@ ios/NativeApp/
 │   └── Settings/         Theme, feed visibility, opening preference
 ├── Models/               Story, comment, feed, article, download state
 ├── Services/             HN read API, Algolia, HN website, extraction
-├── Storage/              Preferences, bookmarks, offline data, migration
+├── Storage/              Preferences, bookmarks, offline data
 └── Tests/                Service, state, persistence, and UI tests
 ```
 
@@ -65,23 +65,23 @@ Use SwiftUI for app screens and navigation. Keep network and storage logic outsi
    ├── Check what can continue when iOS backgrounds or terminates the app
    └── Test interruption, restart, storage limits, and offline reading on device
 
-6. Migrate and release
-   ├── Inventory existing localStorage, IndexedDB, and session-cookie data
-   ├── Migrate preferences and bookmarks on upgrade before removing the web shell
-   ├── Decide explicitly whether offline snapshots and sessions can migrate
+6. Release
+   ├── Start the native app with clean local data; do not migrate Capacitor preferences, bookmarks, votes, cookies, or IndexedDB snapshots
+   ├── Ask users to sign in to Hacker News again and download a new native offline snapshot
+   ├── Keep a separate Debug bundle ID; use the current app identity only for Release
    ├── Compare every branch of the feature tree against the native app
-   ├── Run regression, accessibility, performance, and upgrade checks on device
-   └── Move the release to the existing app identity only after parity passes
+   ├── Run regression, accessibility, and performance checks on device
+   └── Verify a clean install, sign-in, and new offline snapshot on device before release
 ```
 
-Work in step 3 can proceed in parallel after the shared models and clients settle. The account website client can also proceed alongside reading features. Offline depends on the storage and reader choices. Migration must be tested against an installed Capacitor build, not a fresh install.
+Work in step 3 can proceed in parallel after the shared models and clients settle. The account website client can also proceed alongside reading features. Offline depends on the storage and reader choices. The native app starts with clean local data; existing Capacitor data is not imported.
 
 ## Verification and release gates
 
 - Run `npm test` to keep the current app's behavior baseline green during the rewrite.
-- Build and test the native target in Xcode on a simulator and a physical iPhone at each step. Add the target's `xcodebuild` test command once its scheme exists.
+- Run `xcodebuild test -project ios/NativeApp.xcodeproj -scheme NativeApp -destination 'platform=iOS Simulator,name=iPhone 16'` on macOS, then build and test on a physical iPhone before release.
 - Keep fixtures for HN items, Algolia hits, login pages, forms, and vote links. Exercise live account actions separately because HN HTML can change.
-- Before cutover, test a real upgrade with existing bookmarks, settings, and an offline snapshot; then confirm the expected data survives or has a documented migration outcome.
+- Before release, verify a clean native install, sign-in to HN, and a newly downloaded offline snapshot. Existing Capacitor local data is not migrated.
 
 ## Main risks
 
