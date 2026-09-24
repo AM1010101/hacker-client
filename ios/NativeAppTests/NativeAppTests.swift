@@ -225,6 +225,29 @@ final class OfflineSnapshotManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testSnapshotDownloadsNestedCommentReplies() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/v0/topstories.json": Data("[101]".utf8),
+            "/v0/item/101.json": Data(#"{"id":101,"by":"ada","title":"Nested discussion","url":null,"text":"Post body","score":1,"time":1700000000,"descendants":2,"kids":[201],"type":"story"}"#.utf8),
+            "/v0/item/201.json": Data(#"{"id":201,"by":"lin","text":"First reply","time":1700000001,"kids":[203],"type":"comment"}"#.utf8),
+            "/v0/item/203.json": Data(#"{"id":203,"by":"sam","text":"Nested reply","time":1700000002,"kids":[],"type":"comment"}"#.utf8)
+        ])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
+
+        manager.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        for _ in 0..<500 {
+            if manager.snapshot?.isComplete == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertTrue(manager.snapshot?.isComplete == true)
+        XCTAssertEqual(manager.comments(for: 101).map(\.id), [201])
+        XCTAssertEqual(manager.comments(for: 201).map(\.id), [203])
+    }
+
+    @MainActor
     func testBackgroundPauseKeepsDownloadedCommentsForResume() async throws {
         FixtureURLProtocol.reset(responses: try snapshotResponses())
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
