@@ -159,7 +159,8 @@ private struct ReaderWebView: UIViewRepresentable {
                     let safeContent = ReaderHTMLSanitizer.sanitize(content, allowRemoteImages: true)
                     let html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}.reader-byline{color:#777;font-size:.92em;margin:0 0 20px}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(byline)\(safeContent)</body></html>"
                     self.parent.articleHTML = html
-                    if let url = self.parent.url, let title = result["title"], let text = result["text"] {
+                    if let title = result["title"], let text = result["text"] {
+                        let url = self.parent.url
                         ArticleSessionCache.save(ArticleSessionCache.Entry(title: title, byline: result["byline"] ?? "", html: html, plainText: text), for: url)
                     }
                 }
