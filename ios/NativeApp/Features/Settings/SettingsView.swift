@@ -10,16 +10,18 @@ struct SettingsView: View {
             Form {
                 Section("Appearance") {
                     Picker("Theme", selection: $appearance) {
-                        Text("System").tag("System")
-                        Text("Light").tag("Light")
-                        Text("Dark").tag("Dark")
+                        Text("System").font(.body).tag("System")
+                        Text("Light").font(.body).tag("Light")
+                        Text("Dark").font(.body).tag("Dark")
                     }
+                    .font(.body)
                 }
                 Section("Open stories") {
                     Picker("Story destination", selection: $storyOpening) {
-                        Text("Reader").tag("Reader")
-                        Text("Original site").tag("Original site")
+                        Text("Reader").font(.body).tag("Reader")
+                        Text("Original site").font(.body).tag("Original site")
                     }
+                    .font(.body)
                 }
                 Section("Account") {
                     NavigationLink("Hacker News account") { AccountView() }

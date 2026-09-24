@@ -13,32 +13,38 @@ final class NativeAppAccessibilityUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["Feeds"].waitForExistence(timeout: 10))
 
-        auditCurrentScreen()
+        var failures: [String] = []
+        auditCurrentScreen(named: "Feeds", failures: &failures)
         for tab in ["Search", "Saved", "Offline", "Settings"] {
             let button = app.tabBars.buttons[tab]
             XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(tab) tab")
             button.tap()
-            auditCurrentScreen()
+            auditCurrentScreen(named: tab, failures: &failures)
         }
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
     }
 
     @MainActor
-    private func auditCurrentScreen() {
+    private func auditCurrentScreen(named screen: String, failures: inout [String]) {
         if #available(iOS 17.0, *) {
-            XCTAssertNoThrow(try app.performAccessibilityAudit { issue in
-                print("Accessibility audit issue: \(issue.detailedDescription)")
-                let element = issue.element
-                if let element {
-                    print("Accessibility element: \(element.label), identifier: \(element.identifier), frame: \(element.frame)")
+            var issues: [String] = []
+            do {
+                try app.performAccessibilityAudit { issue in
+                    let element = issue.element
+                    let description = element.map { "\(issue.detailedDescription) [\($0.label), \($0.identifier), \($0.frame)]" } ?? issue.detailedDescription
+                    issues.append(description)
+                    print("Accessibility audit issue on \(screen): \(description)")
+                    return false
                 }
+            } catch {
+                failures.append("\(screen): \((issues + [error.localizedDescription]).joined(separator: "; "))")
                 let attachment = XCTAttachment(screenshot: self.app.screenshot())
-                attachment.name = "Accessibility audit failure screen"
+                attachment.name = "Accessibility audit failure — \(screen)"
                 attachment.lifetime = .keepAlways
-                XCTContext.runActivity(named: "Capture accessibility audit screen") { activity in
+                XCTContext.runActivity(named: "Capture \(screen) accessibility audit failure") { activity in
                     activity.add(attachment)
                 }
-                return false
-            })
+            }
         }
     }
 }
