@@ -104,6 +104,12 @@ struct StoryRow: View {
 
     var body: some View {
         let currentStory = store.story(for: story.id) ?? story
+        let score = currentStory.score ?? 0
+        let author = currentStory.by ?? "unknown"
+        let relativeTime = currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? ""
+        let domain = currentStory.sourceDomain
+        let metadata = Text("▲ \(score)").font(.subheadline.weight(.semibold))
+            + Text(" · by \(author) · \(relativeTime)\(domain.map { " · \($0)" } ?? "")")
         VStack(alignment: .leading, spacing: 6) {
             NavigationLink(destination: StoryOpeningView(story: currentStory)) {
                 Text("\(rank). \(currentStory.title)")
@@ -111,20 +117,11 @@ struct StoryRow: View {
                     .multilineTextAlignment(.leading)
                     .foregroundColor(.primary)
             }
-            HStack(spacing: 8) {
-                Text("▲ \(currentStory.score ?? 0)")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityLabel("\(currentStory.score ?? 0) points")
-                Text("by \(currentStory.by ?? "unknown")")
-                Text(currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
-                if let domain = currentStory.sourceDomain {
-                    Text(domain)
-                        .lineLimit(1)
-                        .accessibilityLabel("Source: \(domain)")
-                }
-            }
+            metadata
             .font(.caption)
             .foregroundColor(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel("\(score) points, by \(author), \(relativeTime)\(domain.map { ", source: \($0)" } ?? "")")
             HStack(spacing: 8) {
                 Spacer(minLength: 4)
                 Button {
