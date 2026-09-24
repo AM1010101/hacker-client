@@ -100,10 +100,14 @@ struct HNWebsiteClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.encodedFormBody(fields: fields)
+        return try await send(request)
+    }
+
+    static func encodedFormBody(fields: [String: String]) -> Data? {
         var components = URLComponents()
         components.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
-        request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
-        return try await send(request)
+        return components.percentEncodedQuery?.data(using: .utf8)
     }
 
     private func send(_ request: URLRequest) async throws -> String {

@@ -96,11 +96,13 @@ final class NativeDatabaseTests: XCTestCase {
 
 final class HNWebsiteClientTests: XCTestCase {
     func testLoginKeepsSessionCookieAndLogoutClearsIt() async throws {
+        let cookieRoot = URL(string: "https://news.ycombinator.com")!
+        for cookie in HTTPCookieStorage.shared.cookies(for: cookieRoot) ?? [] { HTTPCookieStorage.shared.deleteCookie(cookie) }
         FixtureURLProtocol.reset(
             responses: ["/login": try Data(contentsOf: fixtureURL("login", extension: "html")), "/news": try Data(contentsOf: fixtureURL("login", extension: "html"))],
             headers: ["/login": ["Set-Cookie": "user=ada; Path=/; Secure"]]
         )
-        let session = fixtureSession()
+        let session = fixtureSession(sharesCookieStorage: true)
         let client = HNWebsiteClient(session: session)
 
         let signedInAs = try await client.login(username: "ada", password: "secret")
@@ -126,15 +128,21 @@ final class HNWebsiteClientTests: XCTestCase {
         try await client.postComment(parentID: 42, text: "A reply", isReply: true)
         try await client.submitStory(title: "Native testing", url: "https://example.com/story", text: "")
 
-        let commentBody = try XCTUnwrap(formFields(for: "/comment"))
-        XCTAssertEqual(commentBody["parent"], "42")
-        XCTAssertEqual(commentBody["hmac"], "token-123")
-        XCTAssertEqual(commentBody["text"], "A reply")
-        let submissionBody = try XCTUnwrap(formFields(for: "/r"))
-        XCTAssertEqual(submissionBody["fnid"], "submit-456")
-        XCTAssertEqual(submissionBody["fnop"], "submit-page")
-        XCTAssertEqual(submissionBody["title"], "Native testing")
-        XCTAssertEqual(submissionBody["url"], "https://example.com/story")
+        let commentRequest = try XCTUnwrap(FixtureURLProtocol.recordedRequests.first { $0.url?.path == "/comment" })
+        let commentBody = try XCTUnwrap(FixtureURLProtocol.recordedBodies["/comment"])
+        XCTAssertEqual(commentRequest.httpMethod, "POST")
+        let decodedCommentBody = try XCTUnwrap(decodeFormBody(commentBody))
+        XCTAssertEqual(decodedCommentBody["parent"], "42")
+        XCTAssertEqual(decodedCommentBody["hmac"], "token-123")
+        XCTAssertEqual(decodedCommentBody["text"], "A reply")
+        let submissionRequest = try XCTUnwrap(FixtureURLProtocol.recordedRequests.first { $0.url?.path == "/r" })
+        let submissionBody = try XCTUnwrap(FixtureURLProtocol.recordedBodies["/r"])
+        XCTAssertEqual(submissionRequest.httpMethod, "POST")
+        let decodedSubmissionBody = try XCTUnwrap(decodeFormBody(submissionBody))
+        XCTAssertEqual(decodedSubmissionBody["fnid"], "submit-456")
+        XCTAssertEqual(decodedSubmissionBody["fnop"], "submit-page")
+        XCTAssertEqual(decodedSubmissionBody["title"], "Native testing")
+        XCTAssertEqual(decodedSubmissionBody["url"], "https://example.com/story")
     }
 
     func testVoteUsesSignedLinkAndConfirmsResult() async throws {
@@ -153,16 +161,18 @@ final class HNWebsiteClientTests: XCTestCase {
         Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
     }
 
-    private func fixtureSession() -> URLSession {
+    private func fixtureSession(sharesCookieStorage: Bool = false) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FixtureURLProtocol.self]
+        if sharesCookieStorage {
+            configuration.httpCookieStorage = HTTPCookieStorage.shared
+            configuration.httpShouldSetCookies = true
+        }
         return URLSession(configuration: configuration)
     }
 
-    private func formFields(for path: String) -> [String: String]? {
-        guard let request = FixtureURLProtocol.recordedRequests.first(where: { $0.url?.path == path }),
-              let body = request.httpBody,
-              let bodyString = String(data: body, encoding: .utf8),
+    private func decodeFormBody(_ body: Data) -> [String: String]? {
+        guard let bodyString = String(data: body, encoding: .utf8),
               let components = URLComponents(string: "https://example.com/?\(bodyString)") else { return nil }
         return Dictionary(components.queryItems?.map { ($0.name, $0.value ?? "") } ?? [], uniquingKeysWith: { _, last in last })
     }
@@ -203,6 +213,7 @@ private final class FixtureURLProtocol: URLProtocol {
     static var sequences: [String: [Data]] = [:]
     static var responseHeaders: [String: [String: String]] = [:]
     static var recordedRequests: [URLRequest] = []
+    static var recordedBodies: [String: Data] = [:]
     private static let lock = NSLock()
 
     static func reset(responses: [String: Data] = [:], sequences: [String: [Data]] = [:], headers: [String: [String: String]] = [:]) {
@@ -211,6 +222,7 @@ private final class FixtureURLProtocol: URLProtocol {
         self.sequences = sequences
         self.responseHeaders = headers
         recordedRequests = []
+        recordedBodies = [:]
         lock.unlock()
     }
 
@@ -223,11 +235,16 @@ private final class FixtureURLProtocol: URLProtocol {
             return
         }
         let route = url.path + (url.query.map { "?\($0)" } ?? "")
+        let body = Self.bodyData(from: request)
         Self.lock.lock()
         Self.recordedRequests.append(request)
+        if let body { Self.recordedBodies[route] = body }
         let data = Self.sequences[route]?.isEmpty == false ? Self.sequences[route]!.removeFirst() : (Self.responses[route] ?? Self.responses[url.path])
         let headers = Self.responseHeaders[route] ?? Self.responseHeaders[url.path] ?? [:]
         Self.lock.unlock()
+        if let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url) {
+            HTTPCookieStorage.shared.setCookies(cookies, for: url, mainDocumentURL: nil)
+        }
         guard let data,
               let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html"] .merging(headers, uniquingKeysWith: { _, new in new })) else {
             client?.urlProtocol(self, didFailWithError: NativeAppError.invalidResponse)
@@ -239,4 +256,19 @@ private final class FixtureURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    private static func bodyData(from request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data.isEmpty ? nil : data
+    }
 }
