@@ -242,7 +242,8 @@ private final class FixtureURLProtocol: URLProtocol {
         let data = Self.sequences[route]?.isEmpty == false ? Self.sequences[route]!.removeFirst() : (Self.responses[route] ?? Self.responses[url.path])
         let headers = Self.responseHeaders[route] ?? Self.responseHeaders[url.path] ?? [:]
         Self.lock.unlock()
-        if let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url) {
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
+        if !cookies.isEmpty {
             HTTPCookieStorage.shared.setCookies(cookies, for: url, mainDocumentURL: nil)
         }
         guard let data,
