@@ -117,6 +117,7 @@ struct StoryRow: View {
                     .multilineTextAlignment(.leading)
                     .foregroundColor(.primary)
             }
+            .buttonStyle(.plain)
             metadata
             .font(.caption)
             .foregroundColor(.primary)
