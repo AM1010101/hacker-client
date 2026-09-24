@@ -6,9 +6,17 @@ enum FeedKind: String, CaseIterable, Identifiable {
     case best
     case ask
     case show
+    case launch
+    case arxiv
 
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .launch: return "Launch HN"
+        case .arxiv: return "arXiv"
+        default: return rawValue.capitalized
+        }
+    }
 
     var endpoint: String {
         switch self {
@@ -17,6 +25,7 @@ enum FeedKind: String, CaseIterable, Identifiable {
         case .best: return "beststories"
         case .ask: return "askstories"
         case .show: return "showstories"
+        case .launch, .arxiv: return ""
         }
     }
 }

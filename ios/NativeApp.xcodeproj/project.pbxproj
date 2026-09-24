@@ -8,16 +8,19 @@
 		A10000000000000000000002 /* NativeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeModels.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* HackerNewsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HackerNewsClient.swift; sourceTree = "<group>"; };
 		A10000000000000000000019 /* DiscussionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscussionView.swift; sourceTree = "<group>"; };
+		A1000000000000000000001D /* NativeNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeNavigation.swift; sourceTree = "<group>"; };
+		A1000000000000000000001E /* ReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderView.swift; sourceTree = "<group>"; };
+		A1000000000000000000001F /* Readability.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = ../www/vendor/Readability.js; sourceTree = "<group>"; };
 		A10000000000000000000004 /* NativeApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NativeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000005 /* NativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* NativeApp.swift */; };
 		A10000000000000000000006 /* NativeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* NativeModels.swift */; };
 		A10000000000000000000007 /* HackerNewsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* HackerNewsClient.swift */; };
-		A10000000000000000000008 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A1000000000000000000001A,); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000008 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A1000000000000000000001A, A10000000000000000000020, A10000000000000000000021,); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000009 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A1000000000000000000000A /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000A /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000022,); runOnlyForDeploymentPostprocessing = 0; };
 		A1000000000000000000000B /* NativeApp */ = {isa = PBXGroup; children = (A10000000000000000000016, A10000000000000000000017, A10000000000000000000018, A1000000000000000000001B,); path = NativeApp; sourceTree = "<group>"; };
 		A1000000000000000000000C /* Products */ = {isa = PBXGroup; children = (A10000000000000000000004,); name = Products; sourceTree = "<group>"; };
-		A1000000000000000000000D /* Project root */ = {isa = PBXGroup; children = (A1000000000000000000000B, A1000000000000000000000C,); sourceTree = "<group>"; };
+		A1000000000000000000000D /* Project root */ = {isa = PBXGroup; children = (A1000000000000000000000B, A1000000000000000000000C, A1000000000000000000001F,); sourceTree = "<group>"; };
 		A1000000000000000000000E /* NativeApp target */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000015; buildPhases = (A10000000000000000000008, A10000000000000000000009, A1000000000000000000000A,); buildRules = (); dependencies = (); name = NativeApp; productName = NativeApp; productReference = A10000000000000000000004; productType = "com.apple.product-type.application"; };
 		A1000000000000000000000F /* Project */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1500; }; buildConfigurationList = A10000000000000000000014; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = A1000000000000000000000D; productRefGroup = A1000000000000000000000C; projectDirPath = ""; projectRoot = ""; targets = (A1000000000000000000000E,); };
 		A10000000000000000000010 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
@@ -30,8 +33,13 @@
 		A10000000000000000000017 /* Models */ = {isa = PBXGroup; children = (A10000000000000000000002,); path = Models; sourceTree = "<group>"; };
 		A10000000000000000000018 /* Services */ = {isa = PBXGroup; children = (A10000000000000000000003,); path = Services; sourceTree = "<group>"; };
 		A1000000000000000000001A /* DiscussionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019; };
-		A1000000000000000000001B /* Features */ = {isa = PBXGroup; children = (A1000000000000000000001C,); path = Features; sourceTree = "<group>"; };
+		A1000000000000000000001B /* Features */ = {isa = PBXGroup; children = (A1000000000000000000001C, A10000000000000000000023, A10000000000000000000024,); path = Features; sourceTree = "<group>"; };
 		A1000000000000000000001C /* Discussion */ = {isa = PBXGroup; children = (A10000000000000000000019,); path = Discussion; sourceTree = "<group>"; };
+		A10000000000000000000020 /* NativeNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D; };
+		A10000000000000000000021 /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001E; };
+		A10000000000000000000022 /* Readability.js in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001F; };
+		A10000000000000000000023 /* Library */ = {isa = PBXGroup; children = (A1000000000000000000001D,); path = Library; sourceTree = "<group>"; };
+		A10000000000000000000024 /* Reader */ = {isa = PBXGroup; children = (A1000000000000000000001E,); path = Reader; sourceTree = "<group>"; };
 	};
 	rootObject = A1000000000000000000000F /* Project */;
 }

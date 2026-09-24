@@ -8,7 +8,9 @@ struct HackerNewsClient {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.decoder = JSONDecoder()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        self.decoder = decoder
     }
 
     func fetchFeedIDs(_ feed: FeedKind) async throws -> [Int] {
