@@ -1,6 +1,6 @@
 # Native iPhone build plan
 
-Goal: replace the Capacitor app with a native iPhone app that covers the features in [the feature tree](native-feature-tree.md). Build in the same repository as a clean replacement: do not preserve Capacitor internals, local data formats, or old app behavior that is not part of the feature tree. The Capacitor project is a temporary reference during development and can be removed at cutover.
+Goal: replace the Capacitor app with a native iPhone app that covers the features in [the feature tree](native-feature-tree.md). Build in the same repository as a clean replacement: do not preserve Capacitor internals, local data formats, or old app behavior that is not part of the feature tree. Target iOS 16 and newer. The Capacitor project is a temporary reference during development and can be removed at cutover.
 
 ## App structure
 
