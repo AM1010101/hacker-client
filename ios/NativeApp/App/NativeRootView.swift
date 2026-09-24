@@ -24,8 +24,6 @@ struct NativeRootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(Color(red: 0.0, green: 0.25, blue: 0.5))
-        .toolbarBackground(Color(uiColor: .systemBackground), for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
     }
 }
