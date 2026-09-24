@@ -10,7 +10,7 @@ struct OfflineView: View {
     var body: some View {
         NavigationView {
             List {
-                Section("Snapshot") {
+                Section {
                     HStack {
                         Text("Source feed")
                         Spacer()
@@ -49,13 +49,17 @@ struct OfflineView: View {
                             Button("Delete snapshot", role: .destructive) { offline.deleteSnapshot() }
                         }
                     }
+                } header: {
+                    Text("Snapshot").foregroundColor(.primary)
                 }
 
                 if !offline.stories().isEmpty {
-                    Section("Available offline") {
+                    Section {
                         ForEach(Array(offline.stories().enumerated()), id: \.element.id) { index, story in
                             OfflineStoryRow(story: story, rank: index + 1)
                         }
+                    } header: {
+                        Text("Available offline").foregroundColor(.primary)
                     }
                 }
             }
