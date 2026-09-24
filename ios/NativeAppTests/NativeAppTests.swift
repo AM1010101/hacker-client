@@ -252,6 +252,17 @@ final class OfflineSnapshotManagerTests: XCTestCase {
         XCTAssertEqual(manager.comments(for: 101).map(\.id), [201, 202])
         let restored = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
         XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
+
+        FixtureURLProtocol.reset(responses: try snapshotResponses())
+        restored.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        for _ in 0..<500 {
+            if restored.snapshot?.isComplete == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertTrue(restored.snapshot?.isComplete == true)
+        XCTAssertEqual(restored.completedStoryCount, 1)
+        XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
     }
 
     @MainActor

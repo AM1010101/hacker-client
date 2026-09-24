@@ -150,17 +150,10 @@ final class OfflineSnapshotManager: ObservableObject {
             working.isComplete = true
             snapshot = working
             try persist(working)
-        } catch is CancellationError {
-            if var partial = snapshot {
-                partial.phase = "Paused"
-                partial.errorMessage = nil
-                snapshot = partial
-                try? persist(partial)
-            }
         } catch {
             if var partial = snapshot {
-                partial.phase = "Stopped"
-                partial.errorMessage = error.localizedDescription
+                partial.phase = Task.isCancelled ? "Paused" : "Stopped"
+                partial.errorMessage = Task.isCancelled ? nil : error.localizedDescription
                 snapshot = partial
                 try? persist(partial)
             }
