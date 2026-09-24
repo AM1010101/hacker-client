@@ -1,0 +1,176 @@
+import SwiftUI
+
+@MainActor
+final class AppStore: ObservableObject {
+    @Published var selectedFeed: FeedKind = .top
+    @Published private(set) var lastStandardFeed: FeedKind = .top
+    @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
+    @Published private(set) var storiesByID: [Int: Story] = [:]
+    @Published private(set) var bookmarkedIDs: Set<Int> = []
+    @Published private(set) var visibleFeeds: Set<FeedKind> = Set(FeedKind.allCases)
+    @Published private(set) var showSavedTab = true
+    @Published private(set) var showOfflineTab = true
+    @Published private(set) var scrollAnchors: [FeedKind: Int] = [:]
+
+    private let client: HackerNewsClient
+    private let database: NativeDatabase
+    private let pageSize = 20
+
+    init(client: HackerNewsClient = HackerNewsClient(), database: NativeDatabase = .shared) {
+        self.client = client
+        self.database = database
+        let savedStories = database.bookmarks()
+        storiesByID = Dictionary(uniqueKeysWithValues: savedStories.map { ($0.id, $0) })
+        bookmarkedIDs = Set(savedStories.map(\.id))
+        if let value = UserDefaults.standard.string(forKey: "native.lastStandardFeed"),
+           let feed = FeedKind(rawValue: value), feed != .launch && feed != .arxiv {
+            lastStandardFeed = feed
+        }
+        if let savedFeeds = UserDefaults.standard.stringArray(forKey: "native.visibleFeeds") {
+            visibleFeeds = Set(savedFeeds.compactMap(FeedKind.init(rawValue:)))
+            visibleFeeds.insert(.top)
+        } else {
+            visibleFeeds = Set(FeedKind.allCases)
+        }
+        showSavedTab = UserDefaults.standard.object(forKey: "native.showSaved") as? Bool ?? true
+        showOfflineTab = UserDefaults.standard.object(forKey: "native.showOffline") as? Bool ?? true
+    }
+
+    var stories: [Story] {
+        feedStates[selectedFeed]?.storyIDs.compactMap { storiesByID[$0] } ?? []
+    }
+    var bookmarks: [Int: Story] {
+        Dictionary(uniqueKeysWithValues: bookmarkedIDs.compactMap { id in storiesByID[id].map { (id, $0) } })
+    }
+    var isLoading: Bool { feedStates[selectedFeed]?.isLoading ?? false }
+    var errorMessage: String? { feedStates[selectedFeed]?.errorMessage }
+
+    func select(_ feed: FeedKind) async {
+        selectedFeed = feed
+        if feed != .launch && feed != .arxiv {
+            lastStandardFeed = feed
+            UserDefaults.standard.set(feed.rawValue, forKey: "native.lastStandardFeed")
+        }
+        await loadFeed(refresh: feedStates[feed]?.storyIDs.isEmpty ?? true)
+    }
+
+    func loadFeed(refresh: Bool) async {
+        var state = feedStates[selectedFeed] ?? FeedState()
+        guard !state.isLoading else { return }
+        state.isLoading = true
+        state.errorMessage = nil
+        feedStates[selectedFeed] = state
+        let feed = selectedFeed
+
+        defer {
+            var finished = feedStates[feed] ?? FeedState()
+            finished.isLoading = false
+            feedStates[feed] = finished
+        }
+        do {
+            if refresh || (state.ids.isEmpty && state.storyIDs.isEmpty) {
+                state.storyIDs = []
+                state.nextIndex = 0
+                if feed == .launch || feed == .arxiv {
+                    state.searchPage = 0
+                    state.hasMoreSearchPages = true
+                    let response = try await client.themedStories(feed == .launch ? "Launch HN" : "arxiv.org", page: 0)
+                    state.ids = filteredIDs(response.hits, for: feed)
+                    state.hasMoreSearchPages = response.page + 1 < response.nbPages
+                    state.searchPage = 1
+                } else {
+                    state.ids = try await client.fetchFeedIDs(feed)
+                }
+            } else if feed == .launch || feed == .arxiv,
+                      state.nextIndex >= state.ids.count,
+                      state.hasMoreSearchPages {
+                let response = try await client.themedStories(feed == .launch ? "Launch HN" : "arxiv.org", page: state.searchPage)
+                state.ids.append(contentsOf: filteredIDs(response.hits, for: feed))
+                state.hasMoreSearchPages = response.page + 1 < response.nbPages
+                state.searchPage += 1
+            }
+            let end = min(state.nextIndex + pageSize, state.ids.count)
+            guard state.nextIndex < end else {
+                feedStates[feed] = state
+                return
+            }
+            let page = Array(state.ids[state.nextIndex..<end])
+            let loaded = try await client.fetchStories(ids: page)
+            loaded.forEach(upsertStory)
+            state.storyIDs.append(contentsOf: loaded.map(\.id))
+            state.nextIndex = end
+            feedStates[feed] = state
+        } catch {
+            state.errorMessage = error.localizedDescription
+            feedStates[feed] = state
+        }
+    }
+
+    func toggleBookmark(_ story: Story) {
+        if bookmarkedIDs.contains(story.id) {
+            bookmarkedIDs.remove(story.id)
+            database.removeBookmark(id: story.id)
+        } else {
+            upsertStory(story)
+            bookmarkedIDs.insert(story.id)
+            if let current = storiesByID[story.id] { database.saveBookmark(current) }
+        }
+    }
+
+    func upsertStory(_ story: Story) {
+        storiesByID[story.id] = story
+        if bookmarkedIDs.contains(story.id) {
+            database.saveBookmark(story)
+        }
+    }
+
+    func incrementReplyCount(for storyID: Int) {
+        guard var story = storiesByID[storyID] else { return }
+        story.descendants = (story.descendants ?? 0) + 1
+        storiesByID[storyID] = story
+        if bookmarkedIDs.contains(storyID) {
+            database.saveBookmark(story)
+        }
+    }
+
+    func story(for id: Int) -> Story? { storiesByID[id] }
+
+    func setFeed(_ feed: FeedKind, visible: Bool) {
+        guard feed != .top else { return }
+        if visible { visibleFeeds.insert(feed) }
+        else { visibleFeeds.remove(feed) }
+        UserDefaults.standard.set(visibleFeeds.map(\.rawValue), forKey: "native.visibleFeeds")
+    }
+
+    func setSavedTabVisible(_ visible: Bool) {
+        showSavedTab = visible
+        UserDefaults.standard.set(visible, forKey: "native.showSaved")
+    }
+
+    func setOfflineTabVisible(_ visible: Bool) {
+        showOfflineTab = visible
+        UserDefaults.standard.set(visible, forKey: "native.showOffline")
+    }
+
+    func setScrollAnchor(_ storyID: Int, for feed: FeedKind) { scrollAnchors[feed] = storyID }
+
+    private func filteredIDs(_ hits: [AlgoliaHit], for feed: FeedKind) -> [Int] {
+        hits.compactMap { hit in
+            guard let id = Int(hit.objectID) else { return nil }
+            if feed == .launch {
+                return hit.title?.localizedCaseInsensitiveContains("Launch HN") == true ? id : nil
+            }
+            return hit.url?.host?.localizedCaseInsensitiveContains("arxiv.org") == true ? id : nil
+        }
+    }
+}
+
+struct FeedState {
+    var ids: [Int] = []
+    var storyIDs: [Int] = []
+    var nextIndex = 0
+    var searchPage = 0
+    var hasMoreSearchPages = true
+    var isLoading = false
+    var errorMessage: String?
+}

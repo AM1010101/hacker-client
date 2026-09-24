@@ -1,0 +1,82 @@
+import SwiftUI
+
+struct SearchView: View {
+    @State private var query = ""
+    @State private var stories: [Story] = []
+    @State private var isLoading = false
+    @State private var page = 0
+    @State private var hasMore = false
+    @State private var errorMessage: String?
+    @State private var debounceTask: Task<Void, Never>?
+    @State private var requestID = 0
+
+    private let client = HackerNewsClient()
+
+    var body: some View {
+        NavigationView {
+            List {
+                if let errorMessage { Text(errorMessage).foregroundColor(.red) }
+                ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
+                    StoryRow(story: story, rank: index + 1)
+                        .onAppear {
+                            if story.id == stories.last?.id && hasMore {
+                                Task { await search(nextPage: true, requestID: requestID) }
+                            }
+                        }
+                }
+                if isLoading { ProgressView().frame(maxWidth: .infinity) }
+                if !isLoading && !query.isEmpty && stories.isEmpty && errorMessage == nil {
+                    Text("No stories found.").foregroundColor(.secondary)
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Search")
+            .searchable(text: $query, prompt: "Search Hacker News")
+            .onChange(of: query) { value in
+                debounceTask?.cancel()
+                requestID += 1
+                let currentRequestID = requestID
+                stories = []
+                page = 0
+                hasMore = false
+                errorMessage = nil
+                isLoading = false
+                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                debounceTask = Task {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    if !Task.isCancelled { await search(nextPage: false, requestID: currentRequestID) }
+                }
+            }
+            .onSubmit(of: .search) {
+                debounceTask?.cancel()
+                requestID += 1
+                let currentRequestID = requestID
+                Task { await search(nextPage: false, requestID: currentRequestID) }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    @MainActor
+    private func search(nextPage: Bool, requestID: Int) async {
+        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        if nextPage {
+            guard !isLoading, hasMore else { return }
+        }
+        isLoading = true
+        errorMessage = nil
+        defer { if requestID == self.requestID { isLoading = false } }
+        do {
+            let requestedPage = nextPage ? page : 0
+            let response = try await client.searchStories(normalized, page: requestedPage)
+            guard requestID == self.requestID, normalized == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            if nextPage { stories.append(contentsOf: response.stories) }
+            else { stories = response.stories }
+            page = response.page + 1
+            hasMore = page < response.pageCount
+        } catch {
+            if requestID == self.requestID { errorMessage = error.localizedDescription }
+        }
+    }
+}

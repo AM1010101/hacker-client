@@ -1,0 +1,184 @@
+import SwiftUI
+
+struct FeedRootView: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        NavigationView {
+            ScrollViewReader { scrollProxy in
+                List {
+                    if let error = store.errorMessage {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(error).foregroundColor(.red)
+                            Button("Retry") { Task { await store.loadFeed(refresh: true) } }
+                        }
+                    }
+                    ForEach(Array(store.stories.enumerated()), id: \.element.id) { index, story in
+                        StoryRow(story: story, rank: index + 1)
+                            .id(story.id)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: VisibleStoryOffsets.self, value: [story.id: geometry.frame(in: .named("feedList")).minY])
+                            })
+                            .onAppear {
+                                if story.id == store.stories.last?.id {
+                                    Task { await store.loadFeed(refresh: false) }
+                                }
+                            }
+                    }
+                    if store.isLoading && store.stories.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                    if !store.isLoading && store.stories.isEmpty && store.errorMessage == nil {
+                        Text("No stories are available.")
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .coordinateSpace(name: "feedList")
+                .onPreferenceChange(VisibleStoryOffsets.self) { offsets in
+                    let visibleIDs = Set(store.stories.map(\.id))
+                    if let first = offsets.filter({ visibleIDs.contains($0.key) && $0.value >= 0 }).min(by: { $0.value < $1.value }) {
+                        store.setScrollAnchor(first.key, for: store.selectedFeed)
+                    }
+                }
+                .onChange(of: store.selectedFeed) { feed in
+                    guard let id = store.scrollAnchors[feed], store.stories.contains(where: { $0.id == id }) else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        scrollProxy.scrollTo(id, anchor: .top)
+                    }
+                }
+                .listStyle(.plain)
+                .navigationTitle("Hacker Client")
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Menu {
+                            ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
+                                Button(feed.title) {
+                                    if store.selectedFeed == feed, let first = store.stories.first {
+                                        withAnimation { scrollProxy.scrollTo(first.id, anchor: .top) }
+                                    } else {
+                                        Task { await store.select(feed) }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(store.selectedFeed.title, systemImage: "line.3.horizontal.decrease")
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        HStack {
+                            NavigationLink(destination: SubmitStoryView()) {
+                                Image(systemName: "square.and.pencil")
+                            }
+                            Button {
+                                Task { await store.loadFeed(refresh: true) }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .disabled(store.isLoading)
+                        }
+                    }
+                }
+                .refreshable { await store.loadFeed(refresh: true) }
+                .task { await store.loadFeed(refresh: true) }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+}
+
+private struct VisibleStoryOffsets: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+struct StoryRow: View {
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var account: AccountStore
+    let story: Story
+    let rank: Int
+    @State private var voteError: String?
+    @State private var showAccount = false
+
+    var body: some View {
+        let currentStory = store.story(for: story.id) ?? story
+        VStack(alignment: .leading, spacing: 6) {
+            NavigationLink(destination: StoryOpeningView(story: currentStory)) {
+                Text("\(rank). \(currentStory.title)")
+                    .font(.body)
+                    .multilineTextAlignment(.leading)
+                    .foregroundColor(.primary)
+            }
+            HStack(spacing: 8) {
+                Text("▲ \(currentStory.score ?? 0)")
+                Text("by \(currentStory.by ?? "unknown")")
+                Text(currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
+                if let domain = currentStory.sourceDomain { Text(domain).lineLimit(1) }
+                Spacer(minLength: 4)
+                Button {
+                    guard account.isSignedIn else { showAccount = true; return }
+                    Task {
+                        do { _ = try await account.toggleVote(itemID: currentStory.id) }
+                        catch { voteError = error.localizedDescription }
+                    }
+                } label: {
+                    Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo upvote" : "Upvote")
+                NavigationLink(destination: DiscussionView(story: currentStory)) {
+                    Label("\(currentStory.descendants ?? 0)", systemImage: "text.bubble")
+                }
+                .buttonStyle(.plain)
+                Button { store.toggleBookmark(currentStory) } label: {
+                    Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(store.bookmarkedIDs.contains(currentStory.id) ? "Remove saved story" : "Save story")
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+        }
+        .padding(.vertical, 5)
+        .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
+            Button("OK", role: .cancel) { voteError = nil }
+        } message: { Text(voteError ?? "Please try again.") }
+        .sheet(isPresented: $showAccount) {
+            NavigationView { AccountView() }.environmentObject(account)
+        }
+    }
+}
+
+private struct StoryOpeningView: View {
+    let story: Story
+    @AppStorage("native.storyOpening") private var opening = "Reader"
+
+    var body: some View {
+        if story.isTextPost || story.url == nil {
+            DiscussionView(story: story)
+        } else if opening == "Original site" {
+            ExternalStoryView(story: story)
+        } else {
+            ReaderView(story: story)
+        }
+    }
+}
+
+private struct ExternalStoryView: View {
+    let story: Story
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "safari").font(.largeTitle)
+            Text("Open the original story")
+            Button("Open in browser") { if let url = story.url { openURL(url) } }
+        }
+        .navigationTitle(story.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if let url = story.url { openURL(url) } }
+    }
+}
