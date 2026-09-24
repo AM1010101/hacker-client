@@ -101,6 +101,7 @@ struct StoryRow: View {
     let rank: Int
     @State private var voteError: String?
     @State private var showAccount = false
+    @State private var showStory = false
 
     var body: some View {
         let currentStory = store.story(for: story.id) ?? story
@@ -111,14 +112,23 @@ struct StoryRow: View {
         let metadata = Text("▲ \(score)").font(.subheadline.weight(.semibold))
             + Text(" · by \(author) · \(relativeTime)\(domain.map { " · \($0)" } ?? "")")
         VStack(alignment: .leading, spacing: 6) {
-            NavigationLink(destination: StoryOpeningView(story: currentStory)) {
+            Button { showStory = true } label: {
                 Text("\(rank). \(currentStory.title)")
                     .font(.body)
                     .multilineTextAlignment(.leading)
                     .foregroundColor(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .tint(.primary)
+            .background {
+                NavigationLink(isActive: $showStory) {
+                    StoryOpeningView(story: currentStory)
+                } label: {
+                    EmptyView()
+                }
+                .hidden()
+            }
             metadata
             .font(.caption)
             .foregroundColor(.primary)
