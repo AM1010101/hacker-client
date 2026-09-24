@@ -113,6 +113,8 @@ struct StoryRow: View {
             }
             HStack(spacing: 8) {
                 Text("▲ \(currentStory.score ?? 0)")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityLabel("\(currentStory.score ?? 0) points")
                 Text("by \(currentStory.by ?? "unknown")")
                 Text(currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
                 if let domain = currentStory.sourceDomain {
