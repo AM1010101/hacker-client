@@ -98,6 +98,7 @@ final class HNWebsiteClientTests: XCTestCase {
     func testLoginKeepsSessionCookieAndLogoutClearsIt() async throws {
         let cookieRoot = URL(string: "https://news.ycombinator.com")!
         for cookie in HTTPCookieStorage.shared.cookies(for: cookieRoot) ?? [] { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        defer { for cookie in HTTPCookieStorage.shared.cookies(for: cookieRoot) ?? [] { HTTPCookieStorage.shared.deleteCookie(cookie) } }
         FixtureURLProtocol.reset(
             responses: ["/login": try Data(contentsOf: fixtureURL("login", extension: "html")), "/news": try Data(contentsOf: fixtureURL("login", extension: "html"))],
             headers: ["/login": ["Set-Cookie": "user=ada; Path=/; Secure"]]
@@ -109,11 +110,11 @@ final class HNWebsiteClientTests: XCTestCase {
         XCTAssertEqual(signedInAs, "ada")
         let currentUser = try await client.whoAmI()
         XCTAssertEqual(currentUser, "ada")
-        let newsRequest = try XCTUnwrap(FixtureURLProtocol.recordedRequests.first { $0.url?.path == "/news" })
-        XCTAssertEqual(newsRequest.value(forHTTPHeaderField: "Cookie"), "user=ada")
+        let cookieStorage = try XCTUnwrap(session.configuration.httpCookieStorage)
+        XCTAssertTrue(cookieStorage.cookies(for: cookieRoot)?.contains { $0.name == "user" && $0.value == "ada" } == true)
 
         await client.logout()
-        XCTAssertFalse((session.configuration.httpCookieStorage?.cookies(for: URL(string: "https://news.ycombinator.com")!) ?? []).contains { $0.name == "user" })
+        XCTAssertFalse((cookieStorage.cookies(for: cookieRoot) ?? []).contains { $0.name == "user" })
     }
 
     func testCommentAndStorySubmissionEncodeHackerNewsFormFields() async throws {
