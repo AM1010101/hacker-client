@@ -119,6 +119,29 @@ final class FeedRefreshTests: XCTestCase {
         XCTAssertEqual(database.bookmarks().first?.descendants, 13)
     }
 
+    @MainActor
+    func testSwitchingFeedsRestoresLoadedStoriesAndScrollAnchor() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/v0/topstories.json": Data("[101]".utf8),
+            "/v0/newstories.json": Data("[102]".utf8),
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json")),
+            "/v0/item/102.json": Data(#"{"id":102,"by":"grace","title":"New story","url":"https://example.com/new","score":8,"time":1735689601,"descendants":1,"kids":[],"type":"story"}"#.utf8)
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+
+        await store.select(.top)
+        store.setScrollAnchor(101, for: .top)
+        await store.select(.new)
+        XCTAssertEqual(store.stories.map(\.id), [102])
+        await store.select(.top)
+
+        XCTAssertEqual(store.stories.map(\.id), [101])
+        XCTAssertEqual(store.scrollAnchors[.top], 101)
+    }
+
     private func fixtureURL(_ name: String, extension ext: String) -> URL {
         Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
     }
