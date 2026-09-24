@@ -97,10 +97,34 @@ final class OfflineSnapshotManager: ObservableObject {
             working.phase = "Loading stories"
             snapshot = working
             try persist(working)
-            let ids = try await client.fetchFeedIDs(feed)
-            try Task.checkCancellation()
+
+            let selectedIDs: [Int]
+            if let savedIDs = working.sourceStoryIDs {
+                selectedIDs = savedIDs
+            } else {
+                let ids = try await client.fetchFeedIDs(feed)
+                try Task.checkCancellation()
+                selectedIDs = Array(ids.prefix(count))
+                working.sourceStoryIDs = selectedIDs
+                snapshot = working
+                try persist(working)
+            }
+
+            let selectedBookmarks: [Story]
+            if includeBookmarks {
+                if let savedBookmarks = working.includedBookmarks {
+                    selectedBookmarks = savedBookmarks
+                } else {
+                    selectedBookmarks = bookmarks
+                    working.includedBookmarks = selectedBookmarks
+                    snapshot = working
+                    try persist(working)
+                }
+            } else {
+                selectedBookmarks = []
+            }
+
             var stories: [Story] = []
-            let selectedIDs = Array(ids.prefix(count))
             for start in stride(from: 0, to: selectedIDs.count, by: 20) {
                 try Task.checkCancellation()
                 let end = min(start + 20, selectedIDs.count)
@@ -111,7 +135,7 @@ final class OfflineSnapshotManager: ObservableObject {
             }
             if includeBookmarks {
                 let existingIDs = Set(stories.map(\.id))
-                stories.append(contentsOf: bookmarks.filter { !existingIDs.contains($0.id) })
+                stories.append(contentsOf: selectedBookmarks.filter { !existingIDs.contains($0.id) })
             }
             working.stories = stories
             working.isComplete = false

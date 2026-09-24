@@ -127,6 +127,8 @@ struct OfflineSnapshot: Codable {
     var sourceFeed: FeedKind = .top
     var requestedStoryCount: Int = 20
     var includesBookmarks = false
+    var sourceStoryIDs: [Int]?
+    var includedBookmarks: [Story]?
     var stories: [Story] = []
     var commentsByParent: [Int: [Comment]] = [:]
     var articlesByStory: [Int: OfflineArticle] = [:]

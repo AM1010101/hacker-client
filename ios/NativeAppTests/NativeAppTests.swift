@@ -292,12 +292,13 @@ final class OfflineSnapshotManagerTests: XCTestCase {
         FixtureURLProtocol.reset(responses: try snapshotResponses())
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        let bookmark = Story(id: 900, by: "ada", title: "Saved bookmark", url: nil, text: nil, score: 1, time: 1, descendants: 0, kids: [], type: "story", deleted: nil, dead: nil)
         let manager = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in
             do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return nil }
             return nil
         })
 
-        manager.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        manager.start(feed: .top, count: 20, includeBookmarks: true, bookmarks: [bookmark])
         for _ in 0..<500 {
             if manager.snapshot?.phase.hasPrefix("Saving article") == true { break }
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -316,15 +317,18 @@ final class OfflineSnapshotManagerTests: XCTestCase {
         let restored = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
         XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
 
-        FixtureURLProtocol.reset(responses: try snapshotResponses())
-        restored.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        var changedFeedResponses = try snapshotResponses()
+        changedFeedResponses["/v0/topstories.json"] = Data("[102]".utf8)
+        FixtureURLProtocol.reset(responses: changedFeedResponses)
+        restored.start(feed: .top, count: 20, includeBookmarks: true, bookmarks: [])
         for _ in 0..<500 {
             if restored.snapshot?.isComplete == true { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
 
         XCTAssertTrue(restored.snapshot?.isComplete == true)
-        XCTAssertEqual(restored.completedStoryCount, 1)
+        XCTAssertEqual(restored.completedStoryCount, 2)
+        XCTAssertEqual(restored.stories().map(\.id), [101, 900])
         XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
     }
 
