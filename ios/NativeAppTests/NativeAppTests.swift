@@ -142,6 +142,33 @@ final class FeedRefreshTests: XCTestCase {
         XCTAssertEqual(store.scrollAnchors[.top], 101)
     }
 
+    @MainActor
+    func testOneStoryRecordKeepsFeedAndBookmarkCountsInSync() async throws {
+        FixtureURLProtocol.reset(
+            responses: [
+                "/v0/topstories.json": Data("[101]".utf8),
+                "/v0/newstories.json": Data("[101]".utf8)
+            ],
+            sequences: ["/v0/item/101.json": [
+                try Data(contentsOf: fixtureURL("story", extension: "json")),
+                try Data(contentsOf: fixtureURL("story-refreshed", extension: "json"))
+            ]]
+        )
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+
+        await store.select(.top)
+        store.toggleBookmark(try XCTUnwrap(store.stories.first))
+        await store.select(.new)
+
+        XCTAssertEqual(store.stories.first?.descendants, 14)
+        XCTAssertEqual(store.bookmarks[101]?.descendants, 14)
+        await store.select(.top)
+        XCTAssertEqual(store.stories.first?.descendants, 14)
+    }
+
     private func fixtureURL(_ name: String, extension ext: String) -> URL {
         Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
     }

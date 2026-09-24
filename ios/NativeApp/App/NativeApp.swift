@@ -26,7 +26,8 @@ final class AppStore: ObservableObject {
     @Published var selectedFeed: FeedKind = .top
     @Published private(set) var lastStandardFeed: FeedKind = .top
     @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
-    @Published private(set) var bookmarks: [Int: Story] = [:]
+    @Published private(set) var storiesByID: [Int: Story] = [:]
+    @Published private(set) var bookmarkedIDs: Set<Int> = []
     @Published private(set) var visibleFeeds: Set<FeedKind> = Set(FeedKind.allCases)
     @Published private(set) var showSavedTab = true
     @Published private(set) var showOfflineTab = true
@@ -39,7 +40,9 @@ final class AppStore: ObservableObject {
     init(client: HackerNewsClient = HackerNewsClient(), database: NativeDatabase = .shared) {
         self.client = client
         self.database = database
-        bookmarks = Dictionary(uniqueKeysWithValues: database.bookmarks().map { ($0.id, $0) })
+        let savedStories = database.bookmarks()
+        storiesByID = Dictionary(uniqueKeysWithValues: savedStories.map { ($0.id, $0) })
+        bookmarkedIDs = Set(savedStories.map(\.id))
         if let value = UserDefaults.standard.string(forKey: "native.lastStandardFeed"),
            let feed = FeedKind(rawValue: value), feed != .launch && feed != .arxiv {
             lastStandardFeed = feed
@@ -54,7 +57,12 @@ final class AppStore: ObservableObject {
         showOfflineTab = UserDefaults.standard.object(forKey: "native.showOffline") as? Bool ?? true
     }
 
-    var stories: [Story] { feedStates[selectedFeed]?.stories ?? [] }
+    var stories: [Story] {
+        feedStates[selectedFeed]?.storyIDs.compactMap { storiesByID[$0] } ?? []
+    }
+    var bookmarks: [Int: Story] {
+        Dictionary(uniqueKeysWithValues: bookmarkedIDs.compactMap { id in storiesByID[id].map { (id, $0) } })
+    }
     var isLoading: Bool { feedStates[selectedFeed]?.isLoading ?? false }
     var errorMessage: String? { feedStates[selectedFeed]?.errorMessage }
 
@@ -64,7 +72,7 @@ final class AppStore: ObservableObject {
             lastStandardFeed = feed
             UserDefaults.standard.set(feed.rawValue, forKey: "native.lastStandardFeed")
         }
-        await loadFeed(refresh: feedStates[feed]?.stories.isEmpty ?? true)
+        await loadFeed(refresh: feedStates[feed]?.storyIDs.isEmpty ?? true)
     }
 
     func loadFeed(refresh: Bool) async {
@@ -81,8 +89,8 @@ final class AppStore: ObservableObject {
             feedStates[feed] = finished
         }
         do {
-            if refresh || (state.ids.isEmpty && state.stories.isEmpty) {
-                state.stories = []
+            if refresh || (state.ids.isEmpty && state.storyIDs.isEmpty) {
+                state.storyIDs = []
                 state.nextIndex = 0
                 if feed == .launch || feed == .arxiv {
                     state.searchPage = 0
@@ -109,7 +117,8 @@ final class AppStore: ObservableObject {
             }
             let page = Array(state.ids[state.nextIndex..<end])
             let loaded = try await client.fetchStories(ids: page)
-            state.stories.append(contentsOf: loaded)
+            loaded.forEach(upsertStory)
+            state.storyIDs.append(contentsOf: loaded.map(\.id))
             state.nextIndex = end
             feedStates[feed] = state
         } catch {
@@ -119,41 +128,33 @@ final class AppStore: ObservableObject {
     }
 
     func toggleBookmark(_ story: Story) {
-        if bookmarks[story.id] == nil {
-            bookmarks[story.id] = story
-            database.saveBookmark(story)
-        } else {
-            bookmarks.removeValue(forKey: story.id)
+        if bookmarkedIDs.contains(story.id) {
+            bookmarkedIDs.remove(story.id)
             database.removeBookmark(id: story.id)
+        } else {
+            upsertStory(story)
+            bookmarkedIDs.insert(story.id)
+            if let current = storiesByID[story.id] { database.saveBookmark(current) }
         }
     }
 
     func upsertStory(_ story: Story) {
-        for feed in Array(feedStates.keys) {
-            guard var state = feedStates[feed],
-                  let index = state.stories.firstIndex(where: { $0.id == story.id }) else { continue }
-            state.stories[index] = story
-            feedStates[feed] = state
-        }
-        if bookmarks[story.id] != nil {
-            bookmarks[story.id] = story
+        storiesByID[story.id] = story
+        if bookmarkedIDs.contains(story.id) {
             database.saveBookmark(story)
         }
     }
 
     func incrementReplyCount(for storyID: Int) {
-        for feed in Array(feedStates.keys) {
-            guard var state = feedStates[feed],
-                  let index = state.stories.firstIndex(where: { $0.id == storyID }) else { continue }
-            state.stories[index].descendants = (state.stories[index].descendants ?? 0) + 1
-            feedStates[feed] = state
-        }
-        if var story = bookmarks[storyID] {
-            story.descendants = (story.descendants ?? 0) + 1
-            bookmarks[storyID] = story
+        guard var story = storiesByID[storyID] else { return }
+        story.descendants = (story.descendants ?? 0) + 1
+        storiesByID[storyID] = story
+        if bookmarkedIDs.contains(storyID) {
             database.saveBookmark(story)
         }
     }
+
+    func story(for id: Int) -> Story? { storiesByID[id] }
 
     func setFeed(_ feed: FeedKind, visible: Bool) {
         guard feed != .top else { return }
@@ -187,7 +188,7 @@ final class AppStore: ObservableObject {
 
 struct FeedState {
     var ids: [Int] = []
-    var stories: [Story] = []
+    var storyIDs: [Int] = []
     var nextIndex = 0
     var searchPage = 0
     var hasMoreSearchPages = true
@@ -298,40 +299,41 @@ struct StoryRow: View {
     @State private var showAccount = false
 
     var body: some View {
+        let currentStory = store.story(for: story.id) ?? story
         VStack(alignment: .leading, spacing: 6) {
-            NavigationLink(destination: StoryOpeningView(story: story)) {
-                Text("\(rank). \(story.title)")
+            NavigationLink(destination: StoryOpeningView(story: currentStory)) {
+                Text("\(rank). \(currentStory.title)")
                     .font(.body)
                     .multilineTextAlignment(.leading)
                     .foregroundColor(.primary)
             }
             HStack(spacing: 8) {
-                Text("▲ \(story.score ?? 0)")
-                Text("by \(story.by ?? "unknown")")
-                Text(story.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
-                if let domain = story.sourceDomain { Text(domain).lineLimit(1) }
+                Text("▲ \(currentStory.score ?? 0)")
+                Text("by \(currentStory.by ?? "unknown")")
+                Text(currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
+                if let domain = currentStory.sourceDomain { Text(domain).lineLimit(1) }
                 Spacer(minLength: 4)
                 Button {
                     guard account.isSignedIn else { showAccount = true; return }
                     Task {
-                        do { _ = try await account.toggleVote(itemID: story.id) }
+                        do { _ = try await account.toggleVote(itemID: currentStory.id) }
                         catch { voteError = error.localizedDescription }
                     }
                 } label: {
-                    Image(systemName: account.votedIDs.contains(story.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundColor(account.votedIDs.contains(story.id) ? .orange : .secondary)
+                    Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(account.votedIDs.contains(story.id) ? "Undo upvote" : "Upvote")
-                NavigationLink(destination: DiscussionView(story: story)) {
-                    Label("\(story.descendants ?? 0)", systemImage: "text.bubble")
+                .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo upvote" : "Upvote")
+                NavigationLink(destination: DiscussionView(story: currentStory)) {
+                    Label("\(currentStory.descendants ?? 0)", systemImage: "text.bubble")
                 }
                 .buttonStyle(.plain)
-                Button { store.toggleBookmark(story) } label: {
-                    Image(systemName: store.bookmarks[story.id] == nil ? "bookmark" : "bookmark.fill")
+                Button { store.toggleBookmark(currentStory) } label: {
+                    Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(store.bookmarks[story.id] == nil ? "Save story" : "Remove saved story")
+                .accessibilityLabel(store.bookmarkedIDs.contains(currentStory.id) ? "Remove saved story" : "Save story")
             }
             .font(.caption)
             .foregroundColor(.secondary)
