@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install JavaScript test dependencies
+        run: npm ci
       - name: Test the existing client behavior
         run: npm test
       - name: Test the native iOS app
