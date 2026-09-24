@@ -24,10 +24,15 @@ struct NativeRootView: View {
                 SettingsView()
                     .tabItem { Label("Settings", systemImage: "gearshape") }
             }
-            .toolbarBackground(Color(uiColor: .systemBackground), for: .tabBar)
-            .toolbarBackground(.visible, for: .tabBar)
         }
         .tint(Color(red: 0.0, green: 0.25, blue: 0.5))
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
+    }
+}
+
+extension View {
+    func nativeTabBarBackground() -> some View {
+        toolbarBackground(Color(uiColor: .systemBackground), for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
     }
 }

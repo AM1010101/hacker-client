@@ -81,6 +81,7 @@ struct FeedRootView: View {
                 }
                 .refreshable { await store.loadFeed(refresh: true) }
                 .task { await store.loadFeed(refresh: true) }
+                .nativeTabBarBackground()
             }
         }
         .navigationViewStyle(.stack)

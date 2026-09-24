@@ -60,6 +60,7 @@ struct OfflineView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .nativeTabBarBackground()
             .navigationTitle("Offline")
         }
         .navigationViewStyle(.stack)

@@ -37,6 +37,7 @@ struct SettingsView: View {
                     Toggle("Offline tab", isOn: Binding(get: { store.showOfflineTab }, set: store.setOfflineTabVisible))
                 }
             }
+            .nativeTabBarBackground()
             .navigationTitle("Settings")
         }
         .navigationViewStyle(.stack)
