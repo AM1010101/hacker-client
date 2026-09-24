@@ -8,7 +8,7 @@ Everything needed for the Phase-3 listing. Files:
   (required). Hosting options below.
 - **app-privacy-answers.md** — how to answer the App Privacy questionnaire and
   what to put in Review Notes.
-- **screenshots/** — 6.9" App Store screenshots (1320 × 2868).
+- **../../store/screenshots/** — 6.9" App Store screenshots (1320 × 2868).
 
 ## Hosting the privacy policy (pick one)
 
@@ -32,6 +32,6 @@ dedicated address.
 
 ## Screenshot requirements
 Apple currently requires **6.9-inch** iPhone screenshots (1320 × 2868 or
-2868 × 1320). The ones in `screenshots/` are captured at that size from an
+2868 × 1320). The ones in `../../store/screenshots/` are captured at that size from an
 iPhone 16 Pro Max simulator. You need 1–10; 3–5 is typical. Upload under the
 "iPhone 6.9\" Display" slot — Apple reuses them for smaller sizes.

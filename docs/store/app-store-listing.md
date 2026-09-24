@@ -74,7 +74,7 @@ https://github.com/<your-username>/hacker-client   (or any page you control)
 
 ## Privacy Policy URL (required)
 ```
-(host store/privacy-policy.md — see that file for hosting options)
+(host docs/store/privacy-policy.md — see that file for hosting options)
 ```
 
 ---
