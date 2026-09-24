@@ -16,16 +16,15 @@ struct SearchView: View {
         NavigationView {
             List {
                 Section {
-                    TextField("Search Hacker News", text: $query)
+                    TextField("Search Hacker News", text: $query, axis: .vertical)
                         .font(.body)
+                        .lineLimit(1...3)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.search)
                         .accessibilityLabel("Search Hacker News")
                         .accessibilityHint("Type a query and submit to search Hacker News.")
-                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.vertical, 8)
                         .onChange(of: query) { value in
                             debounceTask?.cancel()
                             requestID += 1
