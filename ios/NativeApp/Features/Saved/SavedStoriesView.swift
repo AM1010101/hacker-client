@@ -18,6 +18,7 @@ struct SavedStoriesView: View {
                 }
             }
             .listStyle(.plain)
+            .avoidTabBarOverlap()
             .navigationTitle("Saved Stories")
         }
         .navigationViewStyle(.stack)

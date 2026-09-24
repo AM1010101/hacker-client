@@ -37,6 +37,7 @@ struct SettingsView: View {
                     Toggle("Offline tab", isOn: Binding(get: { store.showOfflineTab }, set: store.setOfflineTabVisible))
                 }
             }
+            .avoidTabBarOverlap()
             .navigationTitle("Settings")
         }
         .navigationViewStyle(.stack)

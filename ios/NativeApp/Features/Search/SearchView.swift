@@ -30,6 +30,7 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .avoidTabBarOverlap()
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Search Hacker News")
             .onChange(of: query) { value in
