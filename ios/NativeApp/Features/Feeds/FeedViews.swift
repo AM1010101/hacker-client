@@ -84,6 +84,13 @@ struct FeedRootView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if #available(iOS 26.0, *) {
+                Color(uiColor: .systemBackground)
+                    .frame(height: 84)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 
