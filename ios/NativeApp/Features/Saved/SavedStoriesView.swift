@@ -11,7 +11,7 @@ struct SavedStoriesView: View {
         NavigationView {
             List {
                 if stories.isEmpty {
-                    Text("Stories you save will appear here.").foregroundColor(.secondary)
+                    Text("Stories you save will appear here.").foregroundColor(.primary)
                 }
                 ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
                     StoryRow(story: story, rank: index + 1)
