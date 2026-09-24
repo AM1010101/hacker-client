@@ -32,11 +32,13 @@ final class AppStore: ObservableObject {
     @Published private(set) var showOfflineTab = true
     @Published private(set) var scrollAnchors: [FeedKind: Int] = [:]
 
-    private let client = HackerNewsClient()
-    private let database = NativeDatabase.shared
+    private let client: HackerNewsClient
+    private let database: NativeDatabase
     private let pageSize = 20
 
-    init() {
+    init(client: HackerNewsClient = HackerNewsClient(), database: NativeDatabase = .shared) {
+        self.client = client
+        self.database = database
         bookmarks = Dictionary(uniqueKeysWithValues: database.bookmarks().map { ($0.id, $0) })
         if let value = UserDefaults.standard.string(forKey: "native.lastStandardFeed"),
            let feed = FeedKind(rawValue: value), feed != .launch && feed != .arxiv {

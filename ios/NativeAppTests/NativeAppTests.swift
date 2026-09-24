@@ -77,6 +77,110 @@ final class HackerNewsClientTests: XCTestCase {
     }
 }
 
+final class FeedRefreshTests: XCTestCase {
+    @MainActor
+    func testRefreshingFeedReplacesStoryWithCurrentReplyCount() async throws {
+        FixtureURLProtocol.reset(
+            responses: ["/v0/topstories.json": Data("[101]".utf8)],
+            sequences: ["/v0/item/101.json": [
+                try Data(contentsOf: fixtureURL("story", extension: "json")),
+                try Data(contentsOf: fixtureURL("story-refreshed", extension: "json"))
+            ]]
+        )
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+
+        await store.select(.top)
+        XCTAssertEqual(store.stories.first?.descendants, 12)
+        await store.loadFeed(refresh: true)
+        XCTAssertEqual(store.stories.first?.descendants, 14)
+    }
+
+    private func fixtureURL(_ name: String, extension ext: String) -> URL {
+        Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
+    }
+
+    private func fixtureSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+}
+
+final class OfflineSnapshotManagerTests: XCTestCase {
+    @MainActor
+    func testSnapshotCompletesPersistsAndRestoresStoriesAndComments() async throws {
+        FixtureURLProtocol.reset(responses: try snapshotResponses())
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
+
+        manager.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        for _ in 0..<500 {
+            if manager.snapshot?.isComplete == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertTrue(manager.snapshot?.isComplete == true)
+        XCTAssertEqual(manager.completedStoryCount, 1)
+        XCTAssertEqual(manager.comments(for: 101).map(\.id), [201, 202])
+        let restored = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
+        XCTAssertTrue(restored.snapshot?.isComplete == true)
+        XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
+    }
+
+    @MainActor
+    func testBackgroundPauseKeepsDownloadedCommentsForResume() async throws {
+        FixtureURLProtocol.reset(responses: try snapshotResponses())
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return nil }
+            return nil
+        })
+
+        manager.start(feed: .top, count: 20, includeBookmarks: false, bookmarks: [])
+        for _ in 0..<500 {
+            if manager.snapshot?.phase.hasPrefix("Saving article") == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(manager.snapshot?.phase.hasPrefix("Saving article") == true)
+        manager.pauseForBackground()
+        for _ in 0..<100 {
+            if !manager.isDownloading { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertFalse(manager.isDownloading)
+        XCTAssertEqual(manager.snapshot?.phase, "Paused")
+        XCTAssertTrue(manager.snapshot?.completedStoryIDs.isEmpty == true)
+        XCTAssertEqual(manager.comments(for: 101).map(\.id), [201, 202])
+        let restored = OfflineSnapshotManager(storageRoot: root, client: HackerNewsClient(session: fixtureSession()), articleExtractor: { _ in nil })
+        XCTAssertEqual(restored.comments(for: 101).map(\.id), [201, 202])
+    }
+
+    private func snapshotResponses() throws -> [String: Data] {
+        [
+            "/v0/topstories.json": Data("[101]".utf8),
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story-refreshed", extension: "json")),
+            "/v0/item/201.json": try Data(contentsOf: fixtureURL("comment-201", extension: "json")),
+            "/v0/item/202.json": try Data(contentsOf: fixtureURL("comment-202", extension: "json"))
+        ]
+    }
+
+    private func fixtureURL(_ name: String, extension ext: String) -> URL {
+        Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
+    }
+
+    private func fixtureSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+}
+
 final class NativeDatabaseTests: XCTestCase {
     func testBookmarksCanBeSavedUpdatedLoadedAndRemoved() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

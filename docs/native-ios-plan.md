@@ -19,7 +19,7 @@ ios/NativeApp/
 ├── Models/               Story, comment, feed, article, download state
 ├── Services/             HN read API, Algolia, HN website, extraction
 ├── Storage/              Preferences, bookmarks, offline data
-└── Tests/                Service, state, persistence, and UI tests
+└── ../NativeAppTests/    Service, refresh, account, storage, offline, and safety tests
 ```
 
 Use SwiftUI for app screens and navigation. Keep network and storage logic outside views. Use one source of truth for each story so feed counts, bookmarks, and discussion headers agree. Use native `URLSession` for requests. For the iOS 15 target, use Core Data or SQLite for saved item metadata and files for downloaded article images. Keep a small WebKit component for article extraction or HTML rendering where it earns its place; the surrounding app remains native.
@@ -80,7 +80,7 @@ Work in step 3 can proceed in parallel after the shared models and clients settl
 
 - Run `npm test` to keep the current app's behavior baseline green during the rewrite.
 - Run `xcodebuild test -project ios/NativeApp.xcodeproj -scheme NativeApp -destination 'platform=iOS Simulator,name=<installed iPhone simulator>'` on macOS, then build and test on a physical iPhone before release. CI selects an installed iPhone simulator automatically.
-- Keep fixtures for HN items and refreshed discussions, Algolia hits, login pages, forms, vote links, bookmark persistence, and reader HTML sanitization. Exercise live account actions separately because HN HTML can change.
+- Keep fixtures for HN items and refreshed feeds/discussions, Algolia hits, login pages, forms, vote links, bookmark persistence, offline restart/interruption, and reader HTML sanitization. Exercise live account actions separately because HN HTML can change.
 - Before release, verify a clean native install, sign-in to HN, and a newly downloaded offline snapshot. Existing Capacitor local data is not migrated.
 
 ## Main risks

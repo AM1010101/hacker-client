@@ -8,12 +8,25 @@ final class OfflineSnapshotManager: ObservableObject {
 
     private let root: URL
     private let manifestURL: URL
-    private let client = HackerNewsClient()
+    private let client: HackerNewsClient
+    private let articleExtractor: @MainActor (URL) async -> ExtractedOfflineArticle?
     private var downloadTask: Task<Void, Never>?
 
-    init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        root = support.appendingPathComponent("NativeHackerClient/Offline", isDirectory: true)
+    init(
+        storageRoot: URL? = nil,
+        client: HackerNewsClient = HackerNewsClient(),
+        articleExtractor: @escaping @MainActor (URL) async -> ExtractedOfflineArticle? = { url in
+            await WebArticleExtractor().extract(url: url)
+        }
+    ) {
+        self.client = client
+        self.articleExtractor = articleExtractor
+        if let storageRoot {
+            root = storageRoot
+        } else {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            root = support.appendingPathComponent("NativeHackerClient/Offline", isDirectory: true)
+        }
         manifestURL = root.appendingPathComponent("snapshot.json")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: manifestURL) {
@@ -118,7 +131,7 @@ final class OfflineSnapshotManager: ObservableObject {
                     working.phase = "Saving article for \(latestStory.title)"
                     snapshot = working
                     try persist(working)
-                    if let extracted = await WebArticleExtractor().extract(url: url), !Task.isCancelled {
+                    if let extracted = await articleExtractor(url), !Task.isCancelled {
                         let article = try await saveArticle(extracted, storyID: latestStory.id, directory: root)
                         working.articlesByStory[latestStory.id] = article
                     }
