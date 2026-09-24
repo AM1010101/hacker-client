@@ -6,14 +6,21 @@ final class NativeDatabase {
     private var connection: OpaquePointer?
     private let lock = NSRecursiveLock()
 
-    private init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("NativeHackerClient", isDirectory: true)
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        let path = support.appendingPathComponent("client.sqlite").path
-        guard sqlite3_open(path, &connection) == SQLITE_OK else { return }
+    init(databaseURL: URL? = nil) {
+        let url: URL
+        if let databaseURL {
+            url = databaseURL
+        } else {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+                .appendingPathComponent("NativeHackerClient", isDirectory: true)
+            url = support.appendingPathComponent("client.sqlite")
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard sqlite3_open(url.path, &connection) == SQLITE_OK else { return }
         sqlite3_exec(connection, "CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, story BLOB NOT NULL)", nil, nil, nil)
     }
+
+    deinit { if let connection { sqlite3_close(connection) } }
 
     func bookmarks() -> [Story] {
         lock.lock(); defer { lock.unlock() }

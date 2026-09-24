@@ -1,0 +1,38 @@
+name: Native iOS
+
+on:
+  push:
+    paths:
+      - "ios/NativeApp/**"
+      - "ios/NativeApp.xcodeproj/**"
+      - "ios/NativeAppTests/**"
+      - "test/**"
+      - "package.json"
+      - ".github/workflows/ios-native.yml"
+  pull_request:
+    paths:
+      - "ios/NativeApp/**"
+      - "ios/NativeApp.xcodeproj/**"
+      - "ios/NativeAppTests/**"
+      - "test/**"
+      - "package.json"
+      - ".github/workflows/ios-native.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test the existing client behavior
+        run: npm test
+      - name: Test the native iOS app
+        run: >-
+          xcodebuild test
+          -project ios/NativeApp.xcodeproj
+          -scheme NativeApp
+          -destination 'platform=iOS Simulator,name=iPhone 16'
+          CODE_SIGNING_ALLOWED=NO

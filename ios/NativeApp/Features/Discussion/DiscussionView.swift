@@ -167,10 +167,10 @@ struct DiscussionView: View {
             return
         }
         do {
-            let latestStory = try await client.fetchStory(id: story.id)
-            currentStory = latestStory
-            store.upsertStory(latestStory)
-            comments = try await client.fetchComments(ids: latestStory.kids ?? [])
+            let latest = try await client.fetchDiscussion(storyID: story.id)
+            currentStory = latest.story
+            store.upsertStory(latest.story)
+            comments = latest.comments
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -332,12 +332,7 @@ private struct HTMLTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        var renderedHTML = html
-        if isOffline {
-            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source|svg)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
-            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source|svg)\b[^>]*/?>"#, with: "", options: .regularExpression)
-            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?i)\s+(src|srcset|style)\s*=\s*([\"']).*?\2"#, with: "", options: .regularExpression)
-        }
+        let renderedHTML = ReaderHTMLSanitizer.sanitize(html, allowRemoteImages: !isOffline)
         view.attributedText = (try? NSAttributedString(
             data: Data(renderedHTML.utf8),
             options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
@@ -353,9 +348,9 @@ private struct HTMLTextView: UIViewRepresentable {
         var openURL: OpenURLAction
         var isOffline: Bool
         init(openURL: OpenURLAction, isOffline: Bool) { self.openURL = openURL; self.isOffline = isOffline }
-        func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
-            guard !isOffline else { return false }
-            openURL(URL)
+        func textView(_ textView: UITextView, shouldInteractWith url: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
+            guard !isOffline, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else { return false }
+            openURL(url)
             return false
         }
     }

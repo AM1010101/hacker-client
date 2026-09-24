@@ -40,6 +40,20 @@ final class HackerNewsClientTests: XCTestCase {
         XCTAssertEqual(stories.first?.kids, [201])
     }
 
+    func testOpeningDiscussionUsesLatestCountAndCommentIDs() async throws {
+        FixtureURLProtocol.responses = [
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story-refreshed", extension: "json")),
+            "/v0/item/201.json": try Data(contentsOf: fixtureURL("comment-201", extension: "json")),
+            "/v0/item/202.json": try Data(contentsOf: fixtureURL("comment-202", extension: "json"))
+        ]
+
+        let discussion = try await HackerNewsClient(session: fixtureSession()).fetchDiscussion(storyID: 101)
+
+        XCTAssertEqual(discussion.story.descendants, 14)
+        XCTAssertEqual(discussion.story.kids, [201, 202])
+        XCTAssertEqual(discussion.comments.map(\.id), [201, 202])
+    }
+
     func testDecodesAlgoliaSearchPage() async throws {
         FixtureURLProtocol.responses = [
             "/api/v1/search": try Data(contentsOf: fixtureURL("algolia", extension: "json"))
@@ -58,6 +72,53 @@ final class HackerNewsClientTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FixtureURLProtocol.self]
         return URLSession(configuration: configuration)
+    }
+}
+
+final class NativeDatabaseTests: XCTestCase {
+    func testBookmarksCanBeSavedUpdatedLoadedAndRemoved() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("test.sqlite"))
+        let original = Story(id: 801, by: "ada", title: "Original", url: nil, text: nil, score: 10, time: 1, descendants: 2, kids: [901], type: "story", deleted: nil, dead: nil)
+        let updated = Story(id: 801, by: "ada", title: "Updated", url: nil, text: nil, score: 11, time: 1, descendants: 3, kids: [901, 902], type: "story", deleted: nil, dead: nil)
+
+        database.saveBookmark(original)
+        XCTAssertEqual(database.bookmarks(), [original])
+        database.saveBookmark(updated)
+        XCTAssertEqual(database.bookmarks(), [updated])
+        database.removeBookmark(id: updated.id)
+        XCTAssertTrue(database.bookmarks().isEmpty)
+    }
+}
+
+final class NativeModelTests: XCTestCase {
+    func testStoryShowsCleanSourceDomain() {
+        let story = Story(id: 1, by: nil, title: "A story", url: URL(string: "https://www.example.com/article"), text: nil, score: nil, time: nil, descendants: nil, kids: nil, type: nil, deleted: nil, dead: nil)
+        XCTAssertEqual(story.sourceDomain, "example.com")
+    }
+}
+
+final class ReaderHTMLSanitizerTests: XCTestCase {
+    func testRemovesExecutableAndInteractiveMarkupAndBlocksOfflineImages() {
+        let input = "<article><script>alert(1)</script><style>@import url(https://bad.example/x.css)</style><p onclick=run() style='color:red'>Read this</p><a href=\"javascript:alert(2)\">unsafe</a><img src=\"https://bad.example/image.jpg\"><img src=\"image-0.jpg\"><form><button>Send</button></form></article>"
+
+        let safe = ReaderHTMLSanitizer.sanitize(input, allowRemoteImages: false)
+
+        XCTAssertFalse(safe.contains("<script"))
+        XCTAssertFalse(safe.contains("@import"))
+        XCTAssertFalse(safe.contains("onclick"))
+        XCTAssertFalse(safe.contains("style="))
+        XCTAssertFalse(safe.contains("javascript:"))
+        XCTAssertFalse(safe.contains("bad.example"))
+        XCTAssertFalse(safe.contains("<form"))
+        XCTAssertTrue(safe.contains("Read this"))
+        XCTAssertTrue(safe.contains("image-0.jpg"))
+    }
+
+    func testLiveReaderCanKeepRemoteArticleImages() {
+        let input = "<p>Story</p><img src=\"https://example.com/photo.jpg\">"
+        XCTAssertTrue(ReaderHTMLSanitizer.sanitize(input, allowRemoteImages: true).contains("https://example.com/photo.jpg"))
     }
 }
 

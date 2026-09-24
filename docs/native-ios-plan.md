@@ -80,7 +80,7 @@ Work in step 3 can proceed in parallel after the shared models and clients settl
 
 - Run `npm test` to keep the current app's behavior baseline green during the rewrite.
 - Run `xcodebuild test -project ios/NativeApp.xcodeproj -scheme NativeApp -destination 'platform=iOS Simulator,name=iPhone 16'` on macOS, then build and test on a physical iPhone before release.
-- Keep fixtures for HN items, Algolia hits, login pages, forms, and vote links. Exercise live account actions separately because HN HTML can change.
+- Keep fixtures for HN items and refreshed discussions, Algolia hits, login pages, forms, vote links, bookmark persistence, and reader HTML sanitization. Exercise live account actions separately because HN HTML can change.
 - Before release, verify a clean native install, sign-in to HN, and a newly downloaded offline snapshot. Existing Capacitor local data is not migrated.
 
 ## Main risks

@@ -5,6 +5,7 @@ struct OfflineView: View {
     @EnvironmentObject private var offline: OfflineSnapshotManager
     @State private var storyCount = 50
     @State private var includeBookmarks = true
+    @State private var restoredSnapshotOptions = false
 
     var body: some View {
         NavigationView {
@@ -13,7 +14,7 @@ struct OfflineView: View {
                     HStack {
                         Text("Source feed")
                         Spacer()
-                        Text(store.lastStandardFeed.title).foregroundColor(.secondary)
+                        Text(sourceFeed.title).foregroundColor(.secondary)
                     }
                     Picker("Story count", selection: $storyCount) {
                         ForEach([20, 50, 100, 200], id: \.self) { count in Text("\(count) stories").tag(count) }
@@ -31,8 +32,8 @@ struct OfflineView: View {
                             .font(.caption).foregroundColor(.secondary)
                         Button("Cancel download", role: .destructive) { offline.cancel() }
                     } else {
-                        Button(offline.snapshot == nil ? "Download snapshot" : offline.snapshot?.isComplete == true ? "Update snapshot" : "Resume snapshot") {
-                            offline.start(feed: store.lastStandardFeed, count: storyCount, includeBookmarks: includeBookmarks, bookmarks: Array(store.bookmarks.values))
+                        Button(downloadButtonTitle) {
+                            offline.start(feed: sourceFeed, count: storyCount, includeBookmarks: includeBookmarks, bookmarks: Array(store.bookmarks.values))
                         }
                         .disabled(store.isLoading)
                         if let snapshot = offline.snapshot {
@@ -62,6 +63,27 @@ struct OfflineView: View {
             .navigationTitle("Offline")
         }
         .navigationViewStyle(.stack)
+        .onAppear {
+            if !restoredSnapshotOptions, let snapshot = offline.snapshot, !snapshot.isComplete {
+                storyCount = snapshot.requestedStoryCount
+                includeBookmarks = snapshot.includesBookmarks
+            }
+            restoredSnapshotOptions = true
+        }
+    }
+
+    private var sourceFeed: FeedKind {
+        if let snapshot = offline.snapshot, !snapshot.isComplete { return snapshot.sourceFeed }
+        return store.lastStandardFeed
+    }
+
+    private var downloadButtonTitle: String {
+        guard let snapshot = offline.snapshot else { return "Download snapshot" }
+        if snapshot.isComplete { return "Update snapshot" }
+        let canResume = snapshot.sourceFeed == sourceFeed
+            && snapshot.requestedStoryCount == storyCount
+            && snapshot.includesBookmarks == includeBookmarks
+        return canResume ? "Resume snapshot" : "Start new snapshot"
     }
 }
 

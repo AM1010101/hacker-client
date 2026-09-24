@@ -210,12 +210,7 @@ final class OfflineSnapshotManager: ObservableObject {
             }
         }
 
-        html = html.replacingOccurrences(of: #"(?is)<script\b[^>]*>.*?</script\s*>"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link|svg)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link|svg)\b[^>]*/?>"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?i)\s+on[a-z]+\s*=\s*([\"']).*?\1"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?i)\s+(srcset|poster|style)\s*=\s*([\"']).*?\2"#, with: "", options: .regularExpression)
-        html = html.replacingOccurrences(of: #"(?i)\s+src\s*=\s*[\"'](https?:|//|data:|file:)[^\"']*[\"']"#, with: "", options: .regularExpression)
+        html = ReaderHTMLSanitizer.sanitize(html, allowRemoteImages: false)
         let byline = extracted.byline.isEmpty ? "" : "<div class=\"reader-byline\">\(escapeOfflineHTML(extracted.byline))</div>"
         let safeHTML = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}.reader-byline{color:#777;font-size:.92em;margin:0 0 20px}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(byline)\(html)</body></html>"
         let htmlFile = storyDirectory.appendingPathComponent("index.html")

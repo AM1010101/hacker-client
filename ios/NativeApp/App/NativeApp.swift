@@ -187,7 +187,10 @@ struct FeedRootView: View {
             ScrollViewReader { scrollProxy in
                 List {
                     if let error = store.errorMessage {
-                        Text(error).foregroundColor(.red)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(error).foregroundColor(.red)
+                            Button("Retry") { Task { await store.loadFeed(refresh: true) } }
+                        }
                     }
                     ForEach(Array(store.stories.enumerated()), id: \.element.id) { index, story in
                         StoryRow(story: story, rank: index + 1)
@@ -203,6 +206,11 @@ struct FeedRootView: View {
                     }
                     if store.isLoading && store.stories.isEmpty {
                         ProgressView().frame(maxWidth: .infinity)
+                    }
+                    if !store.isLoading && store.stories.isEmpty && store.errorMessage == nil {
+                        Text("No stories are available.")
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 .coordinateSpace(name: "feedList")
@@ -285,6 +293,7 @@ struct StoryRow: View {
                 Text("▲ \(story.score ?? 0)")
                 Text("by \(story.by ?? "unknown")")
                 Text(story.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
+                if let domain = story.sourceDomain { Text(domain).lineLimit(1) }
                 Spacer(minLength: 4)
                 Button {
                     guard account.isSignedIn else { showAccount = true; return }

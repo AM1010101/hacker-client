@@ -57,6 +57,7 @@ struct SearchView: View {
     @State private var hasMore = false
     @State private var errorMessage: String?
     @State private var debounceTask: Task<Void, Never>?
+    @State private var requestID = 0
 
     private let client = HackerNewsClient()
 
@@ -68,7 +69,7 @@ struct SearchView: View {
                     StoryRow(story: story, rank: index + 1)
                         .onAppear {
                             if story.id == stories.last?.id && hasMore {
-                                Task { await search(nextPage: true) }
+                                Task { await search(nextPage: true, requestID: requestID) }
                             }
                         }
                 }
@@ -82,32 +83,52 @@ struct SearchView: View {
             .searchable(text: $query, prompt: "Search Hacker News")
             .onChange(of: query) { value in
                 debounceTask?.cancel()
+                requestID += 1
+                let currentRequestID = requestID
+                stories = []
+                page = 0
+                hasMore = false
+                errorMessage = nil
+                isLoading = false
+                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                 debounceTask = Task {
                     try? await Task.sleep(nanoseconds: 350_000_000)
-                    if !Task.isCancelled { await search(nextPage: false) }
+                    if !Task.isCancelled { await search(nextPage: false, requestID: currentRequestID) }
                 }
             }
-            .onSubmit(of: .search) { debounceTask?.cancel(); Task { await search(nextPage: false) } }
+            .onSubmit(of: .search) {
+                debounceTask?.cancel()
+                requestID += 1
+                let currentRequestID = requestID
+                Task { await search(nextPage: false, requestID: currentRequestID) }
+            }
         }
         .navigationViewStyle(.stack)
     }
 
     @MainActor
-    private func search(nextPage: Bool) async {
+    private func search(nextPage: Bool, requestID: Int) async {
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty, !isLoading else { return }
+        guard !normalized.isEmpty else { return }
+        if nextPage {
+            guard !isLoading, hasMore else { return }
+        }
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
-        if !nextPage { stories = []; page = 0 }
+        defer { if requestID == self.requestID { isLoading = false } }
         do {
-            let response = try await client.search(normalized, page: page)
+            let requestedPage = nextPage ? page : 0
+            let response = try await client.search(normalized, page: requestedPage)
+            guard requestID == self.requestID, normalized == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             let ids = response.hits.compactMap { Int($0.objectID) }
-            stories.append(contentsOf: try await client.fetchStories(ids: ids))
+            let loaded = try await client.fetchStories(ids: ids)
+            guard requestID == self.requestID, normalized == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            if nextPage { stories.append(contentsOf: loaded) }
+            else { stories = loaded }
             page = response.page + 1
             hasMore = page < response.nbPages
         } catch {
-            errorMessage = error.localizedDescription
+            if requestID == self.requestID { errorMessage = error.localizedDescription }
         }
     }
 }

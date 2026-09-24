@@ -45,6 +45,10 @@ struct Story: Codable, Identifiable, Hashable {
     var dead: Bool?
 
     var isTextPost: Bool { url == nil && text != nil }
+    var sourceDomain: String? {
+        guard let host = url?.host else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
 }
 
 struct Comment: Codable, Identifiable, Hashable {

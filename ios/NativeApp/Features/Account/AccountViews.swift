@@ -69,6 +69,9 @@ struct SubmitStoryView: View {
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                 }
+                if let validationMessage {
+                    Section { Text(validationMessage).foregroundColor(.red) }
+                }
                 if let errorMessage {
                     Section { Text(errorMessage).foregroundColor(.red) }
                 }
@@ -78,7 +81,7 @@ struct SubmitStoryView: View {
                     } label: {
                         if isSubmitting { ProgressView() } else { Text("Submit to Hacker News") }
                     }
-                    .disabled(isSubmitting || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (isTextPost ? text.isEmpty : url.isEmpty))
+                    .disabled(isSubmitting || validationMessage != nil)
                 }
             }
         }
@@ -98,6 +101,20 @@ struct SubmitStoryView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private var validationMessage: String? {
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter a story title." }
+        if isTextPost {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Enter the text for your post." : nil
+        }
+        let value = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: value),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty else {
+            return "Enter a valid http or https URL."
+        }
+        return nil
     }
 }
 

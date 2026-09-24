@@ -91,8 +91,8 @@ Hacker Client
     ├── Replace web screens and navigation with native iPhone UI
     ├── Recreate network, caching, refresh, and error behavior
     ├── Render HN comment HTML and extracted article HTML safely
-    ├── Plan one-time migration of saved settings and bookmarks from WebView storage
-    ├── Decide whether existing offline downloads and login sessions can migrate
+    ├── Start with clean native preferences, bookmarks, votes, account session, and offline storage
+    ├── Ask users to sign in again and download a new native offline snapshot
     ├── Preserve the app identity, icon, privacy disclosures, and store listing
     └── Verify feature parity on device, including offline mode and account actions
 ```
@@ -103,4 +103,4 @@ Hacker Client
 - Algolia supplies search, Launch HN, and arXiv discovery. Search and themed-feed hits need a full Hacker News item fetch before opening comments.
 - Hacker News HTML pages supply sign-in and write actions. Their form fields and signed vote links are a separate dependency from the public read API.
 - The feed count is the story's total `descendants` value. Opening comments fetches the story again, so the discussion can be newer than the feed row.
-- The current offline snapshot lives in IndexedDB; settings, bookmarks, and remembered votes live in localStorage. A native replacement needs an explicit migration decision for existing installs.
+- The current offline snapshot lives in IndexedDB; settings, bookmarks, and remembered votes live in localStorage. The native release intentionally starts with clean native data and does not import these stores or the WebKit session.

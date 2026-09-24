@@ -22,6 +22,12 @@ struct HackerNewsClient {
         return story
     }
 
+    func fetchDiscussion(storyID: Int) async throws -> DiscussionData {
+        let story = try await fetchStory(id: storyID)
+        let comments = try await fetchComments(ids: story.kids ?? [])
+        return DiscussionData(story: story, comments: comments)
+    }
+
     func fetchComment(id: Int) async throws -> Comment? {
         let url = firebaseRoot.appendingPathComponent("item/\(id).json")
         return try await getOptional(url, as: Comment.self)
@@ -105,4 +111,9 @@ struct HackerNewsClient {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(type, from: data)
     }
+}
+
+struct DiscussionData {
+    var story: Story
+    var comments: [Comment]
 }

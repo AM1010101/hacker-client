@@ -66,6 +66,20 @@ final class AccountStore: ObservableObject {
 
     func submitStory(title: String, url: String, text: String) async throws {
         guard isSignedIn else { throw NativeAppError.account("Sign in to submit a story.") }
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NativeAppError.account("Enter a story title.")
+        }
+        if url.isEmpty {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NativeAppError.account("Enter the text for your post.")
+            }
+        } else {
+            guard let components = URLComponents(string: url),
+                  let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  let host = components.host, !host.isEmpty else {
+                throw NativeAppError.account("Enter a valid http or https URL.")
+            }
+        }
         try await client.submitStory(title: title, url: url, text: text)
     }
 }
