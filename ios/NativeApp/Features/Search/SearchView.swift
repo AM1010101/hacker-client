@@ -15,6 +15,37 @@ struct SearchView: View {
     var body: some View {
         NavigationView {
             List {
+                Section {
+                    TextField("Search Hacker News", text: $query)
+                        .font(.body)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .accessibilityLabel("Search Hacker News")
+                        .accessibilityHint("Type a query and submit to search Hacker News.")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .onChange(of: query) { value in
+                            debounceTask?.cancel()
+                            requestID += 1
+                            let currentRequestID = requestID
+                            stories = []
+                            page = 0
+                            hasMore = false
+                            errorMessage = nil
+                            isLoading = false
+                            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                            debounceTask = Task {
+                                try? await Task.sleep(nanoseconds: 350_000_000)
+                                if !Task.isCancelled { await search(nextPage: false, requestID: currentRequestID) }
+                            }
+                        }
+                        .onSubmit {
+                            debounceTask?.cancel()
+                            requestID += 1
+                            let currentRequestID = requestID
+                            Task { await search(nextPage: false, requestID: currentRequestID) }
+                        }
+                }
                 if let errorMessage { Text(errorMessage).foregroundColor(.red) }
                 ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
                     StoryRow(story: story, rank: index + 1)
@@ -31,28 +62,6 @@ struct SearchView: View {
             }
             .listStyle(.plain)
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Search Hacker News")
-            .onChange(of: query) { value in
-                debounceTask?.cancel()
-                requestID += 1
-                let currentRequestID = requestID
-                stories = []
-                page = 0
-                hasMore = false
-                errorMessage = nil
-                isLoading = false
-                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                debounceTask = Task {
-                    try? await Task.sleep(nanoseconds: 350_000_000)
-                    if !Task.isCancelled { await search(nextPage: false, requestID: currentRequestID) }
-                }
-            }
-            .onSubmit(of: .search) {
-                debounceTask?.cancel()
-                requestID += 1
-                let currentRequestID = requestID
-                Task { await search(nextPage: false, requestID: currentRequestID) }
-            }
         }
         .navigationViewStyle(.stack)
     }
