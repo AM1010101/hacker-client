@@ -1,0 +1,236 @@
+import SwiftUI
+import UIKit
+
+enum CommentSort: String, CaseIterable, Identifiable {
+    case hackerNews = "HN order"
+    case newest = "Newest"
+    case oldest = "Oldest"
+    var id: String { rawValue }
+}
+
+struct DiscussionView: View {
+    let story: Story
+    @State private var currentStory: Story
+    @State private var comments: [Comment] = []
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @AppStorage("native.commentSort") private var sortRawValue = CommentSort.hackerNews.rawValue
+
+    private let client = HackerNewsClient()
+
+    init(story: Story) {
+        self.story = story
+        _currentStory = State(initialValue: story)
+    }
+
+    private var sort: CommentSort {
+        CommentSort(rawValue: sortRawValue) ?? .hackerNews
+    }
+
+    private var orderedComments: [Comment] {
+        switch sort {
+        case .hackerNews: return comments
+        case .newest: return comments.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
+        case .oldest: return comments.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(currentStory.title).font(.headline)
+                    HStack {
+                        Text("\(currentStory.score ?? 0) points")
+                        Text("by \(currentStory.by ?? "unknown")")
+                        Spacer()
+                        Label("\(currentStory.descendants ?? comments.count)", systemImage: "text.bubble")
+                    }
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    if let text = currentStory.text, !text.isEmpty {
+                        HTMLTextView(html: text).frame(minHeight: 30, maxHeight: 240)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                Picker("Sort", selection: $sortRawValue) {
+                    ForEach(CommentSort.allCases) { option in
+                        Text(option.rawValue).tag(option.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if let errorMessage {
+                    Text(errorMessage).foregroundColor(.red)
+                }
+                ForEach(orderedComments) { comment in
+                    CommentBranch(comment: comment, sort: sort, depth: 0)
+                        .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
+                }
+                if comments.isEmpty && !isLoading && errorMessage == nil {
+                    Text("No comments yet.").foregroundColor(.secondary)
+                }
+            } header: {
+                HStack {
+                    Text("Comments (\(currentStory.descendants ?? comments.count))")
+                    Spacer()
+                    if isLoading { ProgressView().scaleEffect(0.8) }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Discussion")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { Task { await refresh() } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(isLoading)
+            }
+        }
+        .refreshable { await refresh() }
+        .task { await refresh() }
+    }
+
+    @MainActor
+    private func refresh() async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let latestStory = try await client.fetchStory(id: story.id)
+            currentStory = latestStory
+            comments = try await client.fetchComments(ids: latestStory.kids ?? [])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct CommentBranch: View {
+    let comment: Comment
+    let sort: CommentSort
+    let depth: Int
+
+    @State private var isExpanded = false
+    @State private var isCollapsed = false
+    @State private var isLoading = false
+    @State private var children: [Comment] = []
+    @State private var errorMessage: String?
+    private let client = HackerNewsClient()
+
+    private var orderedChildren: [Comment] {
+        switch sort {
+        case .hackerNews: return children
+        case .newest: return children.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
+        case .oldest: return children.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { isCollapsed.toggle() }
+                } label: {
+                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.caption2).frame(width: 15)
+                }
+                .buttonStyle(.plain)
+                Text(comment.by ?? "[deleted]").font(.caption.weight(.semibold))
+                Text(comment.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
+                    .font(.caption2).foregroundColor(.secondary)
+                Spacer()
+                if let kids = comment.kids, !kids.isEmpty {
+                    Button {
+                        Task { await toggleReplies() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            if isLoading { ProgressView().scaleEffect(0.65) }
+                            Text(isExpanded ? "Hide replies" : "\(kids.count) replies")
+                        }
+                        .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if !isCollapsed {
+                if comment.isVisible, let text = comment.text {
+                    HTMLTextView(html: text).frame(minHeight: 24, maxHeight: 500)
+                } else {
+                    Text(comment.deleted == true ? "[deleted]" : "[dead]")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                if let errorMessage {
+                    Text(errorMessage).font(.caption).foregroundColor(.red)
+                }
+                if isExpanded {
+                    ForEach(orderedChildren) { child in
+                        CommentBranch(comment: child, sort: sort, depth: depth + 1)
+                            .padding(.leading, 14)
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
+                            }
+                    }
+                }
+            }
+        }
+        .padding(.leading, min(CGFloat(depth) * 3, 18))
+    }
+
+    @MainActor
+    private func toggleReplies() async {
+        if isExpanded { isExpanded = false; return }
+        if !children.isEmpty { isExpanded = true; return }
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            children = try await client.fetchComments(ids: comment.kids ?? [])
+            isExpanded = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct HTMLTextView: UIViewRepresentable {
+    let html: String
+    @Environment(\.openURL) private var openURL
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.delegate = context.coordinator
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        view.attributedText = (try? NSAttributedString(
+            data: Data(html.utf8),
+            options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
+            documentAttributes: nil
+        )) ?? NSAttributedString(string: html)
+        context.coordinator.openURL = openURL
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var openURL: OpenURLAction
+        init(openURL: OpenURLAction) { self.openURL = openURL }
+        func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
+            openURL(URL)
+            return false
+        }
+    }
+}

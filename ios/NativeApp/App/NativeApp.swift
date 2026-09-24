@@ -15,42 +15,62 @@ struct HackerClientNativeApp: App {
 @MainActor
 final class AppStore: ObservableObject {
     @Published var selectedFeed: FeedKind = .top
-    @Published var stories: [Story] = []
-    @Published var isLoading = false
-    @Published var errorMessage: String?
+    @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
 
     private let client = HackerNewsClient()
-    private var feedIDs: [Int] = []
-    private var nextIndex = 0
     private let pageSize = 20
+
+    var stories: [Story] { feedStates[selectedFeed]?.stories ?? [] }
+    var isLoading: Bool { feedStates[selectedFeed]?.isLoading ?? false }
+    var errorMessage: String? { feedStates[selectedFeed]?.errorMessage }
 
     func select(_ feed: FeedKind) async {
         selectedFeed = feed
-        await loadFeed(refresh: stories.isEmpty)
+        await loadFeed(refresh: feedStates[feed]?.stories.isEmpty ?? true)
     }
 
     func loadFeed(refresh: Bool) async {
-        guard !isLoading else { return }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
+        var state = feedStates[selectedFeed] ?? FeedState()
+        guard !state.isLoading else { return }
+        state.isLoading = true
+        state.errorMessage = nil
+        feedStates[selectedFeed] = state
+        let feed = selectedFeed
 
+        defer {
+            var finished = feedStates[feed] ?? FeedState()
+            finished.isLoading = false
+            feedStates[feed] = finished
+        }
         do {
-            if refresh || feedIDs.isEmpty {
-                feedIDs = try await client.fetchFeedIDs(selectedFeed)
-                stories = []
-                nextIndex = 0
+            if refresh || state.ids.isEmpty {
+                state.ids = try await client.fetchFeedIDs(feed)
+                state.stories = []
+                state.nextIndex = 0
             }
-            let end = min(nextIndex + pageSize, feedIDs.count)
-            guard nextIndex < end else { return }
-            let page = Array(feedIDs[nextIndex..<end])
+            let end = min(state.nextIndex + pageSize, state.ids.count)
+            guard state.nextIndex < end else {
+                feedStates[feed] = state
+                return
+            }
+            let page = Array(state.ids[state.nextIndex..<end])
             let loaded = try await client.fetchStories(ids: page)
-            stories.append(contentsOf: loaded)
-            nextIndex = end
+            state.stories.append(contentsOf: loaded)
+            state.nextIndex = end
+            feedStates[feed] = state
         } catch {
-            errorMessage = error.localizedDescription
+            state.errorMessage = error.localizedDescription
+            feedStates[feed] = state
         }
     }
+}
+
+struct FeedState {
+    var ids: [Int] = []
+    var stories: [Story] = []
+    var nextIndex = 0
+    var isLoading = false
+    var errorMessage: String?
 }
 
 struct FeedRootView: View {
@@ -63,7 +83,10 @@ struct FeedRootView: View {
                     Text(error).foregroundColor(.red)
                 }
                 ForEach(Array(store.stories.enumerated()), id: \.element.id) { index, story in
-                    StoryRow(story: story, rank: index + 1)
+                    NavigationLink(destination: DiscussionView(story: story)) {
+                        StoryRow(story: story, rank: index + 1)
+                    }
+                    .foregroundColor(.primary)
                         .onAppear {
                             if story.id == store.stories.last?.id {
                                 Task { await store.loadFeed(refresh: false) }
