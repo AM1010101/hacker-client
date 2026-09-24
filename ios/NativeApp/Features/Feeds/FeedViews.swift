@@ -201,7 +201,7 @@ private struct StoryOpeningView: View {
     @AppStorage("native.storyOpening") private var opening = "Reader"
 
     var body: some View {
-        if story.isTextPost || story.url == nil {
+        if story.isTextPost || story.webURL == nil {
             DiscussionView(story: story)
         } else if opening == "Original site" {
             ExternalStoryView(story: story)
@@ -219,10 +219,10 @@ private struct ExternalStoryView: View {
         VStack(spacing: 12) {
             Image(systemName: "safari").font(.largeTitle)
             Text("Open the original story")
-            Button("Open in browser") { if let url = story.url { openURL(url) } }
+            Button("Open in browser") { if let url = story.webURL { openURL(url) } }
         }
         .navigationTitle(story.title)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if let url = story.url { openURL(url) } }
+        .onAppear { if let url = story.webURL { openURL(url) } }
     }
 }

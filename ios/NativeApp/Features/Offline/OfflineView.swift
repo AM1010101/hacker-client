@@ -126,7 +126,7 @@ private struct OfflineStoryDestination: View {
     @EnvironmentObject private var offline: OfflineSnapshotManager
 
     var body: some View {
-        if story.isTextPost || story.url == nil {
+        if story.isTextPost || story.webURL == nil {
             DiscussionView(story: story, isOffline: true)
         } else if let article = offline.article(for: story.id), let fileURL = offline.articleFileURL(for: story.id) {
             ReaderView(story: story, offlineHTMLURL: fileURL, offlineTitle: article.title, offlineByline: article.byline, offlinePlainText: article.plainText)

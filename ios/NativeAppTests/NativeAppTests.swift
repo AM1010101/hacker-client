@@ -491,6 +491,17 @@ final class NativeModelTests: XCTestCase {
         let story = Story(id: 1, by: nil, title: "A story", url: URL(string: "https://www.example.com/article"), text: nil, score: nil, time: nil, descendants: nil, kids: nil, type: nil, deleted: nil, dead: nil)
         XCTAssertEqual(story.sourceDomain, "example.com")
     }
+
+    func testStoryNavigationOnlyAcceptsHTTPAndHTTPSURLs() {
+        let javascriptStory = Story(id: 1, by: nil, title: "Unsafe", url: URL(string: "javascript:alert(1)"), text: nil, score: nil, time: nil, descendants: nil, kids: nil, type: nil, deleted: nil, dead: nil)
+        let fileStory = Story(id: 2, by: nil, title: "Local file", url: URL(fileURLWithPath: "/private/test"), text: nil, score: nil, time: nil, descendants: nil, kids: nil, type: nil, deleted: nil, dead: nil)
+        let webStory = Story(id: 3, by: nil, title: "Web", url: URL(string: "https://example.com/story"), text: nil, score: nil, time: nil, descendants: nil, kids: nil, type: nil, deleted: nil, dead: nil)
+
+        XCTAssertNil(javascriptStory.webURL)
+        XCTAssertNil(fileStory.webURL)
+        XCTAssertNil(javascriptStory.sourceDomain)
+        XCTAssertEqual(webStory.webURL?.absoluteString, "https://example.com/story")
+    }
 }
 
 final class ReaderHTMLSanitizerTests: XCTestCase {

@@ -44,9 +44,15 @@ struct Story: Codable, Identifiable, Hashable {
     var deleted: Bool?
     var dead: Bool?
 
-    var isTextPost: Bool { url == nil && text != nil }
+    var webURL: URL? {
+        guard let url,
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              url.host != nil else { return nil }
+        return url
+    }
+    var isTextPost: Bool { webURL == nil && text != nil }
     var sourceDomain: String? {
-        guard let host = url?.host else { return nil }
+        guard let host = webURL?.host else { return nil }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }

@@ -130,7 +130,7 @@ final class OfflineSnapshotManager: ObservableObject {
                 try await downloadCommentTree(story: latestStory, snapshot: &working)
                 try Task.checkCancellation()
 
-                if let url = latestStory.url {
+                if let url = latestStory.webURL {
                     working.phase = "Saving article for \(latestStory.title)"
                     snapshot = working
                     try persist(working)

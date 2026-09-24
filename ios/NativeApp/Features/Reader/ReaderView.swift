@@ -26,7 +26,7 @@ struct ReaderView: View {
     init(story: Story, offlineHTMLURL: URL? = nil, offlineTitle: String? = nil, offlineByline: String? = nil, offlinePlainText: String? = nil) {
         self.story = story
         self.offlineHTMLURL = offlineHTMLURL
-        let cached = offlineHTMLURL == nil ? story.url.flatMap { ArticleSessionCache.entries[$0] } : nil
+        let cached = offlineHTMLURL == nil ? story.webURL.flatMap { ArticleSessionCache.entries[$0] } : nil
         _articleHTML = State(initialValue: cached?.html)
         _articlePlainText = State(initialValue: offlinePlainText ?? cached?.plainText)
         _extractedTitle = State(initialValue: offlineTitle ?? cached?.title)
@@ -36,7 +36,7 @@ struct ReaderView: View {
 
     var body: some View {
         Group {
-            if let url = story.url {
+            if let url = story.webURL {
                 ReaderWebView(url: url, offlineHTMLURL: offlineHTMLURL, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, extractedByline: $extractedByline, isLoading: $isLoading, extractionFailed: $extractionFailed)
                     .overlay(alignment: .top) {
                         if extractionFailed {
@@ -67,7 +67,7 @@ struct ReaderView: View {
                     UIPasteboard.general.string = parts.joined(separator: "\n\n")
                 } label: { Image(systemName: "doc.on.doc") }
                 .accessibilityLabel("Copy article text")
-                if let url = story.url {
+                if let url = story.webURL {
                     ShareButton(items: [url])
                     if offlineHTMLURL == nil {
                         Button { openURL(url) } label: { Image(systemName: "safari") }

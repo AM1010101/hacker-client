@@ -45,7 +45,7 @@ struct DiscussionView: View {
 
     private var shareItems: [Any] {
         var items: [Any] = []
-        if let url = story.url { items.append(url) }
+        if let url = story.webURL { items.append(url) }
         if let discussionURL = URL(string: "https://news.ycombinator.com/item?id=\(story.id)") { items.append(discussionURL) }
         return items
     }
