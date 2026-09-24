@@ -14,6 +14,7 @@ const state = {
   ids: [],
   shown: 0,
   loading: false,
+  fresh: false,
   // cache of fetched story objects, so opening comments / bookmarking is instant
   stories: {},
 };
@@ -21,7 +22,7 @@ const state = {
 // Per-tab memory: leaving a feed remembers its loaded ids, how many were paged
 // in, and the scroll position, so switching back lands you exactly where you
 // were (re-rendered from the story cache above — no network). Pull-to-refresh
-// and the retry button clear a feed's entry so it reloads fresh.
+// and the retry button clear a feed's entry so it reloads.
 const feedCache = {};
 
 // ---- Bookmarks (persisted full story objects) ----
@@ -189,11 +190,11 @@ async function fetchItem(id, fresh = false) {
   return fetchJson(`${API}/item/${id}.json`, fresh ? { cache: "no-store" } : undefined);
 }
 
-async function fetchStory(id) {
+async function fetchStory(id, fresh = false) {
   if (isOfflineCtx()) return offlineGetItem(id);
-  if (state.stories[id]) return state.stories[id];
-  if (bookmarks[id]) return bookmarks[id];
-  const s = await fetchJson(`${API}/item/${id}.json`);
+  if (!fresh && state.stories[id]) return state.stories[id];
+  if (!fresh && bookmarks[id]) return bookmarks[id];
+  const s = await fetchItem(id, fresh);
   if (s) state.stories[id] = s;
   return s;
 }
@@ -521,7 +522,7 @@ async function renderMore() {
   state.loading = true;
   const slice = state.ids.slice(state.shown, state.shown + PAGE_SIZE);
   try {
-    const stories = await Promise.all(slice.map((id) => fetchStory(id)));
+    const stories = await Promise.all(slice.map((id) => fetchStory(id, state.fresh)));
     const html = stories
       .map((s, i) => renderStory(s, state.shown + i + 1))
       .join("");
@@ -663,6 +664,7 @@ function cacheCurrentFeed() {
 // Re-render a previously-visited feed from memory and restore its scroll.
 async function restoreFeed(feed, cache) {
   state.feed = feed;
+  state.fresh = false;
   state.ids = cache.ids;
   state.shown = 0;
   state.loading = false;
@@ -679,9 +681,10 @@ async function restoreFeed(feed, cache) {
   });
 }
 
-async function loadFeed(feed) {
+async function loadFeed(feed, fresh = false) {
   delete feedCache[feed]; // a fresh load supersedes any remembered position
   state.feed = feed;
+  state.fresh = fresh;
   if (!DYNAMIC_FEEDS.has(feed)) lastRealFeed = feed;
   state.shown = 0;
   state.ids = [];
@@ -707,7 +710,7 @@ async function loadFeed(feed) {
   showSkeletons();
   loadMoreEl.hidden = true;
   try {
-    state.ids = await fetchJson(`${API}/${feed}.json`);
+    state.ids = await fetchJson(`${API}/${feed}.json`, fresh ? { cache: "no-store" } : undefined);
     listEl.innerHTML = "";
     await renderMore();
   } catch (e) {
@@ -1358,7 +1361,7 @@ subSend.addEventListener("click", async () => {
     const finish = () => { ptr.classList.remove("refreshing"); reset(); };
     const p = state.feed === "saved"
       ? Promise.resolve(renderSaved())
-      : loadFeed(state.feed);
+      : loadFeed(state.feed, true);
     Promise.resolve(p).finally(() => setTimeout(finish, 350));
   }
 

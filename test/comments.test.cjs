@@ -35,6 +35,39 @@ async function until(check) {
 const story = (kids) => ({ id: 100, type: "story", title: "Story", by: "alice", score: 12, descendants: kids.length, kids });
 const comment = (id, time) => ({ id, type: "comment", by: `author${id}`, text: `<p>Comment ${id}</p>`, time });
 
+test("pulling down refreshes the feed count and opening uses current comments", async () => {
+  let kids = [1];
+  const requests = [];
+  const dom = setup(async (url, options) => {
+    requests.push({ url, options });
+    if (url.endsWith("/topstories.json")) return response([100]);
+    if (url.endsWith("/item/100.json")) return response(story(kids));
+    if (url.endsWith("/item/1.json")) return response(comment(1, 10));
+    if (url.endsWith("/item/2.json")) return response(comment(2, 20));
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  try {
+    await until(() => dom.window.document.querySelector(".comments-link")?.textContent.trim() === "1");
+    kids = [1, 2];
+    const touch = (type, y) => {
+      const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "touches", { value: [{ clientY: y }] });
+      dom.window.dispatchEvent(event);
+    };
+    touch("touchstart", 0);
+    touch("touchmove", 150);
+    touch("touchend", 150);
+    await until(() => dom.window.document.querySelector(".comments-link")?.textContent.trim() === "2");
+    assert.ok(requests.some((r) => r.url.endsWith("/topstories.json") && r.options?.cache === "no-store"));
+    assert.ok(requests.some((r) => r.url.endsWith("/item/100.json") && r.options?.cache === "no-store"));
+    dom.window.document.querySelector(".comments-link").click();
+    await until(() => dom.window.document.querySelectorAll("#comments-tree > .comment .c-text").length === 2);
+    assert.equal(dom.window.document.querySelector("[data-comment-count]").textContent, "2 comments");
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("refresh fetches the current top-level comments instead of reusing stale story kids", async () => {
   let kids = [1];
   const requests = [];
