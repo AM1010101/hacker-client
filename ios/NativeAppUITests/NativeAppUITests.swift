@@ -34,17 +34,25 @@ final class NativeAppAccessibilityUITests: XCTestCase {
                     let description = element.map { "\(issue.detailedDescription) [\($0.label), \($0.identifier), \($0.frame)]" } ?? issue.detailedDescription
                     issues.append(description)
                     print("Accessibility audit issue on \(screen): \(description)")
-                    return false
+                    return true
+                }
+                if !issues.isEmpty {
+                    failures.append("\(screen): \(issues.joined(separator: "; "))")
+                    attachScreenshot(for: screen)
                 }
             } catch {
                 failures.append("\(screen): \((issues + [error.localizedDescription]).joined(separator: "; "))")
-                let attachment = XCTAttachment(screenshot: self.app.screenshot())
-                attachment.name = "Accessibility audit failure — \(screen)"
-                attachment.lifetime = .keepAlways
-                XCTContext.runActivity(named: "Capture \(screen) accessibility audit failure") { activity in
-                    activity.add(attachment)
-                }
+                attachScreenshot(for: screen)
             }
+        }
+    }
+
+    private func attachScreenshot(for screen: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Accessibility audit failure — \(screen)"
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: "Capture \(screen) accessibility audit failure") { activity in
+            activity.add(attachment)
         }
     }
 }
