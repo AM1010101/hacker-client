@@ -29,10 +29,3 @@ struct NativeRootView: View {
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
     }
 }
-
-extension View {
-    func nativeTabBarBackground() -> some View {
-        toolbarBackground(Color(uiColor: .systemBackground), for: .tabBar)
-            .toolbarBackground(.visible, for: .tabBar)
-    }
-}

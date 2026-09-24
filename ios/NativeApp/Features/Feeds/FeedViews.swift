@@ -81,7 +81,6 @@ struct FeedRootView: View {
                 }
                 .refreshable { await store.loadFeed(refresh: true) }
                 .task { await store.loadFeed(refresh: true) }
-                .nativeTabBarBackground()
             }
         }
         .navigationViewStyle(.stack)
@@ -146,6 +145,7 @@ struct StoryRow: View {
                 .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo upvote" : "Upvote")
                 Button { showDiscussion = true } label: {
                     Label("\(currentStory.descendants ?? 0)", systemImage: "text.bubble")
+                        .foregroundColor(.primary)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }

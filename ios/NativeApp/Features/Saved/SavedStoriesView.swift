@@ -18,7 +18,6 @@ struct SavedStoriesView: View {
                 }
             }
             .listStyle(.plain)
-            .nativeTabBarBackground()
             .navigationTitle("Saved Stories")
         }
         .navigationViewStyle(.stack)
