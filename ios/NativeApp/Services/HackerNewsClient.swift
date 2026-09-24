@@ -2,15 +2,11 @@ import Foundation
 
 struct HackerNewsClient {
     private let session: URLSession
-    private let decoder: JSONDecoder
     private let firebaseRoot = URL(string: "https://hacker-news.firebaseio.com/v0/")!
     private let algoliaRoot = URL(string: "https://hn.algolia.com/api/v1/")!
 
     init(session: URLSession = .shared) {
         self.session = session
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        self.decoder = decoder
     }
 
     func fetchFeedIDs(_ feed: FeedKind) async throws -> [Int] {
@@ -47,12 +43,22 @@ struct HackerNewsClient {
         }
     }
 
+    func fetchStoriesStrict(ids: [Int]) async throws -> [Story] {
+        try await withThrowingTaskGroup(of: (Int, Story).self) { group in
+            for (index, id) in ids.enumerated() {
+                group.addTask { (index, try await fetchStory(id: id)) }
+            }
+            var indexed: [(Int, Story)] = []
+            for try await result in group { indexed.append(result) }
+            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
     func fetchComments(ids: [Int]) async throws -> [Comment] {
         try await withThrowingTaskGroup(of: (Int, Comment?).self) { group in
             for (index, id) in ids.enumerated() {
                 group.addTask {
-                    do { return (index, try await fetchComment(id: id)) }
-                    catch { return (index, nil) }
+                    return (index, try await fetchComment(id: id))
                 }
             }
             var indexed: [(Int, Comment)] = []
@@ -95,6 +101,8 @@ struct HackerNewsClient {
         guard let response = response as? HTTPURLResponse else { throw NativeAppError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else { throw NativeAppError.httpStatus(response.statusCode) }
         if data.isEmpty || data == Data("null".utf8) { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(type, from: data)
     }
 }

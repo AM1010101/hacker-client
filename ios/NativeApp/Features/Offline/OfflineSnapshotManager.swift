@@ -1,0 +1,222 @@
+import Foundation
+import Combine
+
+@MainActor
+final class OfflineSnapshotManager: ObservableObject {
+    @Published private(set) var snapshot: OfflineSnapshot?
+    @Published private(set) var isDownloading = false
+
+    private let root: URL
+    private let manifestURL: URL
+    private let client = HackerNewsClient()
+    private var downloadTask: Task<Void, Never>?
+
+    init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        root = support.appendingPathComponent("NativeHackerClient/Offline", isDirectory: true)
+        manifestURL = root.appendingPathComponent("snapshot.json")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: manifestURL) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            if let saved = try? decoder.decode(OfflineSnapshot.self, from: data) { snapshot = saved }
+        }
+    }
+
+    var completedStoryCount: Int { snapshot?.completedStoryIDs.count ?? 0 }
+    var totalStoryCount: Int { snapshot?.stories.count ?? 0 }
+    var savedCommentCount: Int { snapshot?.commentsByParent.values.reduce(0) { $0 + $1.count } ?? 0 }
+    var savedArticleCount: Int { snapshot?.articlesByStory.count ?? 0 }
+    var storageBytes: Int64 {
+        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        return files.reduce(Int64(0)) { total, item in
+            guard let url = item as? URL,
+                  let values = try? url.resourceValues(forKeys: [.fileSizeKey]) else { return total }
+            return total + Int64(values.fileSize ?? 0)
+        }
+    }
+
+    func stories() -> [Story] { snapshot?.stories.sorted { ($0.time ?? 0) > ($1.time ?? 0) } ?? [] }
+    func comments(for parentID: Int) -> [Comment] { snapshot?.commentsByParent[parentID] ?? [] }
+    func article(for storyID: Int) -> OfflineArticle? { snapshot?.articlesByStory[storyID] }
+    func articleFileURL(for storyID: Int) -> URL? {
+        guard let article = article(for: storyID) else { return nil }
+        return root.appendingPathComponent(article.relativeHTMLPath)
+    }
+
+    func start(feed: FeedKind, count: Int, includeBookmarks: Bool, bookmarks: [Story]) {
+        guard !isDownloading else { return }
+        downloadTask = Task { await download(feed: feed, count: count, includeBookmarks: includeBookmarks, bookmarks: bookmarks) }
+    }
+
+    func cancel() { downloadTask?.cancel() }
+    func pauseForBackground() { downloadTask?.cancel() }
+
+    func deleteSnapshot() {
+        downloadTask?.cancel()
+        downloadTask = nil
+        isDownloading = false
+        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        snapshot = nil
+    }
+
+    private func download(feed: FeedKind, count: Int, includeBookmarks: Bool, bookmarks: [Story]) async {
+        isDownloading = true
+        defer { isDownloading = false; downloadTask = nil }
+        do {
+            var working: OfflineSnapshot
+            if let existing = snapshot, !existing.isComplete,
+               existing.sourceFeed == feed, existing.requestedStoryCount == count,
+               existing.includesBookmarks == includeBookmarks {
+                working = existing
+            } else {
+                try FileManager.default.removeItem(at: root)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                working = OfflineSnapshot(sourceFeed: feed, requestedStoryCount: count, includesBookmarks: includeBookmarks)
+                snapshot = working
+                try persist(working)
+            }
+
+            working.phase = "Loading stories"
+            snapshot = working
+            try persist(working)
+            let ids = try await client.fetchFeedIDs(feed)
+            try Task.checkCancellation()
+            var stories = try await client.fetchStoriesStrict(ids: Array(ids.prefix(count)))
+            if includeBookmarks {
+                let existingIDs = Set(stories.map(\.id))
+                stories.append(contentsOf: bookmarks.filter { !existingIDs.contains($0.id) })
+            }
+            working.stories = stories
+            working.isComplete = false
+            working.errorMessage = nil
+            snapshot = working
+            try persist(working)
+
+            for story in stories where !working.completedStoryIDs.contains(story.id) {
+                try Task.checkCancellation()
+                working.phase = "Saving comments for \(story.title)"
+                snapshot = working
+                try persist(working)
+
+                let latestStory = (try? await client.fetchStory(id: story.id)) ?? story
+                working.stories[working.stories.firstIndex(where: { $0.id == story.id }) ?? 0] = latestStory
+                try await downloadCommentTree(story: latestStory, snapshot: &working)
+                try Task.checkCancellation()
+
+                if let url = latestStory.url {
+                    working.phase = "Saving article for \(latestStory.title)"
+                    snapshot = working
+                    try persist(working)
+                    if let extracted = await WebArticleExtractor().extract(url: url), !Task.isCancelled {
+                        let article = try await saveArticle(extracted, storyID: latestStory.id, directory: root)
+                        working.articlesByStory[latestStory.id] = article
+                    }
+                }
+
+                try Task.checkCancellation()
+                working.completedStoryIDs.insert(story.id)
+                snapshot = working
+                try persist(working)
+            }
+            try Task.checkCancellation()
+            working.phase = "Complete"
+            working.isComplete = true
+            snapshot = working
+            try persist(working)
+        } catch is CancellationError {
+            if var partial = snapshot {
+                partial.phase = "Paused"
+                partial.errorMessage = nil
+                snapshot = partial
+                try? persist(partial)
+            }
+        } catch {
+            if var partial = snapshot {
+                partial.phase = "Stopped"
+                partial.errorMessage = error.localizedDescription
+                snapshot = partial
+                try? persist(partial)
+            }
+        }
+    }
+
+    private func downloadCommentTree(story: Story, snapshot: inout OfflineSnapshot) async throws {
+        var pending: [(Int, [Int])] = [(story.id, story.kids ?? [])]
+        while !pending.isEmpty {
+            try Task.checkCancellation()
+            let (parentID, childIDs) = pending.removeFirst()
+            var loaded: [Comment] = []
+            for start in stride(from: 0, to: childIDs.count, by: 20) {
+                try Task.checkCancellation()
+                let end = min(start + 20, childIDs.count)
+                loaded.append(contentsOf: try await client.fetchComments(ids: Array(childIDs[start..<end])))
+            }
+            snapshot.commentsByParent[parentID] = loaded
+            for comment in loaded where !(comment.kids ?? []).isEmpty {
+                pending.append((comment.id, comment.kids ?? []))
+            }
+            self.snapshot = snapshot
+            try persist(snapshot)
+        }
+    }
+
+    private func saveArticle(_ extracted: ExtractedOfflineArticle, storyID: Int, directory: URL) async throws -> OfflineArticle {
+        let storyDirectory = directory.appendingPathComponent("articles/\(storyID)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storyDirectory, withIntermediateDirectories: true)
+        var html = extracted.html
+        let imagePattern = #"(?is)(<img\b[^>]*\bsrc=[\"'])([^\"']+)([\"'][^>]*>)"#
+        let regex = try NSRegularExpression(pattern: imagePattern)
+        let matches = regex.matches(in: html, range: NSRange(html.startIndex..., in: html)).reversed()
+        var imageIndex = 0
+        var imageBytes = 0
+        for match in matches {
+            try Task.checkCancellation()
+            guard let fullRange = Range(match.range, in: html),
+                  let sourceRange = Range(match.range(at: 2), in: html),
+                  let imageURL = URL(string: String(html[sourceRange]), relativeTo: URL(string: "https://news.ycombinator.com"))?.absoluteURL,
+                  imageURL.scheme == "https" || imageURL.scheme == "http" else { continue }
+            let prefix = String(html[fullRange.lowerBound..<sourceRange.lowerBound])
+            let suffix = String(html[sourceRange.upperBound..<fullRange.upperBound])
+            if imageIndex >= 30 || imageBytes >= 20_000_000 {
+                html.replaceSubrange(fullRange, with: "")
+                continue
+            }
+            do {
+                var request = URLRequest(url: imageURL)
+                request.timeoutInterval = 12
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      data.count <= 3_000_000,
+                      let mime = http.mimeType, mime.hasPrefix("image/") else { throw NativeAppError.invalidResponse }
+                let ext = imageURL.pathExtension.isEmpty ? "img" : imageURL.pathExtension
+                let fileName = "image-\(imageIndex).\(ext)"
+                try data.write(to: storyDirectory.appendingPathComponent(fileName), options: .atomic)
+                html.replaceSubrange(fullRange, with: prefix + fileName + suffix)
+                imageIndex += 1
+                imageBytes += data.count
+            } catch {
+                html.replaceSubrange(fullRange, with: "")
+            }
+        }
+
+        html = html.replacingOccurrences(of: #"(?is)<script\b[^>]*>.*?</script\s*>"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?is)<(iframe|object|embed|video|audio|source|link)\b[^>]*/?>"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?i)\s+on[a-z]+\s*=\s*([\"']).*?\1"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?i)\s+(srcset|poster|style)\s*=\s*([\"']).*?\2"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?i)\s+src\s*=\s*[\"'](https?:|//|data:|file:)[^\"']*[\"']"#, with: "", options: .regularExpression)
+        let safeHTML = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(html)</body></html>"
+        let htmlFile = storyDirectory.appendingPathComponent("index.html")
+        try Data(safeHTML.utf8).write(to: htmlFile, options: .atomic)
+        return OfflineArticle(title: extracted.title, html: safeHTML, plainText: extracted.plainText, relativeHTMLPath: "articles/\(storyID)/index.html")
+    }
+
+    private func persist(_ snapshot: OfflineSnapshot) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(snapshot)
+        try data.write(to: manifestURL, options: .atomic)
+    }
+}

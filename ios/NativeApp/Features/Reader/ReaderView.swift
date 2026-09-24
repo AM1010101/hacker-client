@@ -2,8 +2,19 @@ import SwiftUI
 import WebKit
 import UIKit
 
+private enum ArticleSessionCache {
+    struct Entry { let title: String; let html: String; let plainText: String }
+    static var entries: [URL: Entry] = [:]
+
+    static func save(_ entry: Entry, for url: URL) {
+        entries[url] = entry
+        if entries.count > 50, let oldestKey = entries.keys.first(where: { $0 != url }) { entries.removeValue(forKey: oldestKey) }
+    }
+}
+
 struct ReaderView: View {
     let story: Story
+    let offlineHTMLURL: URL?
     @State private var articleHTML: String?
     @State private var articlePlainText: String?
     @State private var extractedTitle: String?
@@ -11,16 +22,28 @@ struct ReaderView: View {
     @State private var extractionFailed = false
     @Environment(\.openURL) private var openURL
 
+    init(story: Story, offlineHTMLURL: URL? = nil, offlinePlainText: String? = nil) {
+        self.story = story
+        self.offlineHTMLURL = offlineHTMLURL
+        let cached = offlineHTMLURL == nil ? story.url.flatMap { ArticleSessionCache.entries[$0] } : nil
+        _articleHTML = State(initialValue: cached?.html)
+        _articlePlainText = State(initialValue: offlinePlainText ?? cached?.plainText)
+        _extractedTitle = State(initialValue: cached?.title)
+        _isLoading = State(initialValue: offlineHTMLURL == nil)
+    }
+
     var body: some View {
         Group {
             if let url = story.url {
-                ReaderWebView(url: url, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, isLoading: $isLoading, extractionFailed: $extractionFailed)
+                ReaderWebView(url: url, offlineHTMLURL: offlineHTMLURL, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, isLoading: $isLoading, extractionFailed: $extractionFailed)
                     .overlay(alignment: .top) {
                         if extractionFailed {
                             HStack {
                                 Text("Reader view is unavailable.")
                                 Spacer()
-                                Button("Open original") { openURL(url) }
+                                if offlineHTMLURL == nil {
+                                    Button("Open original") { openURL(url) }
+                                }
                             }
                             .font(.footnote)
                             .padding(10)
@@ -38,13 +61,16 @@ struct ReaderView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button {
-                    UIPasteboard.general.string = articlePlainText
+                    let parts = [extractedTitle ?? story.title, articlePlainText].compactMap { $0 }.filter { !$0.isEmpty }
+                    UIPasteboard.general.string = parts.joined(separator: "\n\n")
                 } label: { Image(systemName: "doc.on.doc") }
                 .accessibilityLabel("Copy article text")
                 if let url = story.url {
                     ShareButton(items: [url])
-                    Button { openURL(url) } label: { Image(systemName: "safari") }
-                        .accessibilityLabel("Open original article")
+                    if offlineHTMLURL == nil {
+                        Button { openURL(url) } label: { Image(systemName: "safari") }
+                            .accessibilityLabel("Open original article")
+                    }
                 }
             }
         }
@@ -53,6 +79,7 @@ struct ReaderView: View {
 
 private struct ReaderWebView: UIViewRepresentable {
     let url: URL
+    let offlineHTMLURL: URL?
     @Binding var articleHTML: String?
     @Binding var articlePlainText: String?
     @Binding var extractedTitle: String?
@@ -71,7 +98,16 @@ private struct ReaderWebView: UIViewRepresentable {
         configuration.userContentController = contentController
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        webView.load(URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad))
+        if let offlineHTMLURL {
+            context.coordinator.renderingExtractedArticle = true
+            webView.loadFileURL(offlineHTMLURL, allowingReadAccessTo: offlineHTMLURL.deletingLastPathComponent())
+        } else if let articleHTML {
+            context.coordinator.lastHTML = articleHTML
+            context.coordinator.renderingExtractedArticle = true
+            webView.loadHTMLString(articleHTML, baseURL: url)
+        } else {
+            webView.load(URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad))
+        }
         return webView
     }
 
@@ -93,6 +129,7 @@ private struct ReaderWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             if renderingExtractedArticle {
                 renderingExtractedArticle = false
+                parent.isLoading = false
                 return
             }
             let extraction = """
@@ -114,9 +151,24 @@ private struct ReaderWebView: UIViewRepresentable {
                     }
                     self.parent.extractedTitle = result["title"]
                     self.parent.articlePlainText = result["text"]
-                    self.parent.articleHTML = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(content)</body></html>"
+                    let html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{font:-apple-system-body;line-height:1.55;padding:18px;max-width:760px;margin:auto}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#d97706}</style></head><body>\(content)</body></html>"
+                    self.parent.articleHTML = html
+                    if let url = self.parent.url, let title = result["title"], let text = result["text"] {
+                        ArticleSessionCache.save(ArticleSessionCache.Entry(title: title, html: html, plainText: text), for: url)
+                    }
                 }
             }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard navigationAction.navigationType == .linkActivated,
+                  let target = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            guard parent.offlineHTMLURL == nil else { decisionHandler(.cancel); return }
+            UIApplication.shared.open(target, options: [:])
+            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -131,7 +183,7 @@ private struct ReaderWebView: UIViewRepresentable {
     }
 }
 
-private struct ShareButton: View {
+struct ShareButton: View {
     let items: [Any]
     @State private var isPresented = false
     var body: some View {

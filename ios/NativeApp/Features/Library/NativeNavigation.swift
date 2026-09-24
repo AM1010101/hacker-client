@@ -11,6 +11,8 @@ struct NativeRootView: View {
                 .tabItem { Label("Saved", systemImage: "bookmark") }
             SearchView()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
+            OfflineView()
+                .tabItem { Label("Offline", systemImage: "arrow.down.circle") }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }

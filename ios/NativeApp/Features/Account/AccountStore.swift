@@ -17,6 +17,18 @@ final class AccountStore: ObservableObject {
 
     var isSignedIn: Bool { username != nil }
 
+    func restoreSession() async {
+        guard username != nil else { return }
+        do {
+            let name = try await client.whoAmI()
+            username = name
+            UserDefaults.standard.set(name, forKey: "native.hnUser")
+        } catch {
+            username = nil
+            UserDefaults.standard.removeObject(forKey: "native.hnUser")
+        }
+    }
+
     func signIn(username: String, password: String) async {
         guard !isBusy else { return }
         isBusy = true

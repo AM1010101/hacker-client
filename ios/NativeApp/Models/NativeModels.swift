@@ -1,6 +1,6 @@
 import Foundation
 
-enum FeedKind: String, CaseIterable, Identifiable {
+enum FeedKind: String, CaseIterable, Identifiable, Codable {
     case top
     case new
     case best
@@ -75,6 +75,28 @@ struct AlgoliaResponse: Decodable {
     let hits: [AlgoliaHit]
     let page: Int
     let nbPages: Int
+}
+
+struct OfflineArticle: Codable {
+    var title: String
+    var html: String
+    var plainText: String
+    var relativeHTMLPath: String
+}
+
+struct OfflineSnapshot: Codable {
+    var id: UUID = UUID()
+    var createdAt: Date = Date()
+    var sourceFeed: FeedKind = .top
+    var requestedStoryCount: Int = 20
+    var includesBookmarks = false
+    var stories: [Story] = []
+    var commentsByParent: [Int: [Comment]] = [:]
+    var articlesByStory: [Int: OfflineArticle] = [:]
+    var completedStoryIDs: Set<Int> = []
+    var phase = "Ready"
+    var isComplete = false
+    var errorMessage: String?
 }
 
 enum NativeAppError: LocalizedError {

@@ -23,9 +23,12 @@ struct HNWebsiteClient {
     }
 
     func logout() async {
-        guard let html = try? await get("/news"),
-              let href = anchorHref(in: html, id: "logout") else { return }
-        _ = try? await get(href)
+        if let html = try? await get("/news"), let href = anchorHref(in: html, id: "logout") {
+            _ = try? await get(href)
+        }
+        if let cookies = HTTPCookieStorage.shared.cookies(for: root) {
+            for cookie in cookies { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        }
     }
 
     func vote(itemID: Int, wantUpvoted: Bool) async throws -> Bool {
@@ -35,11 +38,12 @@ struct HNWebsiteClient {
         let linkID = wantUpvoted ? "up_\(itemID)" : "un_\(itemID)"
         guard let href = anchorHref(in: page, id: linkID),
               let url = URL(string: href, relativeTo: root)?.absoluteURL,
+              url.scheme == "https",
               url.host == root.host,
               url.path == "/vote",
               URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value == String(itemID),
               URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "how" })?.value == (wantUpvoted ? "up" : "un"),
-              URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "auth" }) == true else {
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "auth" })?.value?.isEmpty == false else {
             if loggedInUser(in: page) == nil { throw NativeAppError.account("Session expired. Sign in again.") }
             throw NativeAppError.account("Hacker News did not provide a valid vote link.")
         }

@@ -10,7 +10,10 @@ enum CommentSort: String, CaseIterable, Identifiable {
 
 struct DiscussionView: View {
     let story: Story
+    let isOffline: Bool
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var offline: OfflineSnapshotManager
+    @EnvironmentObject private var store: AppStore
     @State private var currentStory: Story
     @State private var comments: [Comment] = []
     @State private var isLoading = false
@@ -22,8 +25,9 @@ struct DiscussionView: View {
 
     private let client = HackerNewsClient()
 
-    init(story: Story) {
+    init(story: Story, isOffline: Bool = false) {
         self.story = story
+        self.isOffline = isOffline
         _currentStory = State(initialValue: story)
     }
 
@@ -39,23 +43,32 @@ struct DiscussionView: View {
         }
     }
 
+    private var shareItems: [Any] {
+        var items: [Any] = []
+        if let url = story.url { items.append(url) }
+        if let discussionURL = URL(string: "https://news.ycombinator.com/item?id=\(story.id)") { items.append(discussionURL) }
+        return items
+    }
+
     var body: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(currentStory.title).font(.headline)
                     HStack {
-                        Button {
-                            guard account.isSignedIn else { showAccount = true; return }
-                            Task {
-                                do { _ = try await account.toggleVote(itemID: currentStory.id) }
-                                catch { voteError = error.localizedDescription }
+                        if !isOffline {
+                            Button {
+                                guard account.isSignedIn else { showAccount = true; return }
+                                Task {
+                                    do { _ = try await account.toggleVote(itemID: currentStory.id) }
+                                    catch { voteError = error.localizedDescription }
+                                }
+                            } label: {
+                                Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                                    .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
                             }
-                        } label: {
-                            Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                                .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                         Text("\(currentStory.score ?? 0) points")
                         Text("by \(currentStory.by ?? "unknown")")
                         Spacer()
@@ -64,7 +77,7 @@ struct DiscussionView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                     if let text = currentStory.text, !text.isEmpty {
-                        HTMLTextView(html: text).frame(minHeight: 30, maxHeight: 240)
+                        HTMLTextView(html: text, isOffline: isOffline).frame(minHeight: 30, maxHeight: 240)
                     }
                 }
                 .padding(.vertical, 4)
@@ -80,7 +93,7 @@ struct DiscussionView: View {
                     Text(errorMessage).foregroundColor(.red)
                 }
                 ForEach(orderedComments) { comment in
-                    CommentBranch(comment: comment, sort: sort, depth: 0)
+                    CommentBranch(comment: comment, sort: sort, depth: 0, isOffline: isOffline)
                         .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
@@ -90,7 +103,9 @@ struct DiscussionView: View {
                 HStack {
                     Text("Comments (\(currentStory.descendants ?? comments.count))")
                     Spacer()
-                    if account.isSignedIn {
+                    if isOffline {
+                        EmptyView()
+                    } else if account.isSignedIn {
                         Button("Add comment") { showComposer = true }
                     } else {
                         Button("Sign in") { showAccount = true }
@@ -103,8 +118,11 @@ struct DiscussionView: View {
         .navigationTitle("Discussion")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button { Task { await refresh() } } label: {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ShareButton(items: shareItems)
+                Button {
+                    Task { await refresh() }
+                } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(isLoading)
@@ -112,6 +130,12 @@ struct DiscussionView: View {
         }
         .refreshable { await refresh() }
         .task { await refresh() }
+        .onChange(of: offline.comments(for: story.id).count) { _ in
+            if isOffline { comments = offline.comments(for: story.id) }
+        }
+        .onChange(of: offline.stories().first(where: { $0.id == story.id })?.descendants ?? -1) { _ in
+            if isOffline, let latest = offline.stories().first(where: { $0.id == story.id }) { currentStory = latest }
+        }
         .sheet(isPresented: $showComposer) {
             CommentComposerView(parentID: currentStory.id, isReply: false) { await refresh() }
                 .environmentObject(account)
@@ -130,9 +154,15 @@ struct DiscussionView: View {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+        if isOffline {
+            currentStory = story
+            comments = offline.comments(for: story.id)
+            return
+        }
         do {
             let latestStory = try await client.fetchStory(id: story.id)
             currentStory = latestStory
+            store.upsertStory(latestStory)
             comments = try await client.fetchComments(ids: latestStory.kids ?? [])
         } catch {
             errorMessage = error.localizedDescription
@@ -144,7 +174,9 @@ private struct CommentBranch: View {
     let comment: Comment
     let sort: CommentSort
     let depth: Int
+    let isOffline: Bool
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var offline: OfflineSnapshotManager
 
     @State private var isExpanded = false
     @State private var isCollapsed = false
@@ -178,18 +210,20 @@ private struct CommentBranch: View {
                 Text(comment.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
                     .font(.caption2).foregroundColor(.secondary)
                 Spacer()
-                Button {
-                    guard account.isSignedIn else { showAccount = true; return }
-                    Task {
-                        do { _ = try await account.toggleVote(itemID: comment.id) }
-                        catch { voteError = error.localizedDescription }
+                if !isOffline {
+                    Button {
+                        guard account.isSignedIn else { showAccount = true; return }
+                        Task {
+                            do { _ = try await account.toggleVote(itemID: comment.id) }
+                            catch { voteError = error.localizedDescription }
+                        }
+                    } label: {
+                        Image(systemName: account.votedIDs.contains(comment.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                            .foregroundColor(account.votedIDs.contains(comment.id) ? .orange : .secondary)
                     }
-                } label: {
-                    Image(systemName: account.votedIDs.contains(comment.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundColor(account.votedIDs.contains(comment.id) ? .orange : .secondary)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                if account.isSignedIn, comment.isVisible {
+                if !isOffline, account.isSignedIn, comment.isVisible {
                     Button("Reply") { showReply = true }.font(.caption)
                 }
                 if let kids = comment.kids, !kids.isEmpty {
@@ -207,7 +241,7 @@ private struct CommentBranch: View {
             }
             if !isCollapsed {
                 if comment.isVisible, let text = comment.text {
-                    HTMLTextView(html: text).frame(minHeight: 24, maxHeight: 500)
+                    HTMLTextView(html: text, isOffline: isOffline).frame(minHeight: 24, maxHeight: 500)
                 } else {
                     Text(comment.deleted == true ? "[deleted]" : "[dead]")
                         .font(.caption).foregroundColor(.secondary)
@@ -217,7 +251,7 @@ private struct CommentBranch: View {
                 }
                 if isExpanded {
                     ForEach(orderedChildren) { child in
-                        CommentBranch(comment: child, sort: sort, depth: depth + 1)
+                        CommentBranch(comment: child, sort: sort, depth: depth + 1, isOffline: isOffline)
                             .padding(.leading, 14)
                             .overlay(alignment: .leading) {
                                 Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
@@ -237,6 +271,9 @@ private struct CommentBranch: View {
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
             Button("OK", role: .cancel) { voteError = nil }
         } message: { Text(voteError ?? "Please try again.") }
+        .onChange(of: offline.comments(for: comment.id).count) { _ in
+            if isOffline, isExpanded { children = offline.comments(for: comment.id) }
+        }
     }
 
     @MainActor
@@ -252,6 +289,11 @@ private struct CommentBranch: View {
     private func toggleReplies() async {
         if isExpanded { isExpanded = false; return }
         if !children.isEmpty { isExpanded = true; return }
+        if isOffline {
+            children = offline.comments(for: comment.id)
+            isExpanded = true
+            return
+        }
         guard !isLoading else { return }
         isLoading = true
         errorMessage = nil
@@ -267,6 +309,7 @@ private struct CommentBranch: View {
 
 private struct HTMLTextView: UIViewRepresentable {
     let html: String
+    var isOffline = false
     @Environment(\.openURL) private var openURL
 
     func makeUIView(context: Context) -> UITextView {
@@ -282,20 +325,29 @@ private struct HTMLTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
+        var renderedHTML = html
+        if isOffline {
+            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?is)<(img|iframe|object|embed|video|audio|source)\b[^>]*/?>"#, with: "", options: .regularExpression)
+            renderedHTML = renderedHTML.replacingOccurrences(of: #"(?i)\s+(src|srcset|style)\s*=\s*([\"']).*?\2"#, with: "", options: .regularExpression)
+        }
         view.attributedText = (try? NSAttributedString(
-            data: Data(html.utf8),
+            data: Data(renderedHTML.utf8),
             options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
             documentAttributes: nil
         )) ?? NSAttributedString(string: html)
         context.coordinator.openURL = openURL
+        context.coordinator.isOffline = isOffline
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL) }
+    func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL, isOffline: isOffline) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var openURL: OpenURLAction
-        init(openURL: OpenURLAction) { self.openURL = openURL }
+        var isOffline: Bool
+        init(openURL: OpenURLAction, isOffline: Bool) { self.openURL = openURL; self.isOffline = isOffline }
         func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
+            guard !isOffline else { return false }
             openURL(URL)
             return false
         }

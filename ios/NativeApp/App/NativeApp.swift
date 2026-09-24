@@ -4,12 +4,19 @@ import SwiftUI
 struct HackerClientNativeApp: App {
     @StateObject private var store = AppStore()
     @StateObject private var account = AccountStore()
+    @StateObject private var offline = OfflineSnapshotManager()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             NativeRootView()
                 .environmentObject(store)
                 .environmentObject(account)
+                .environmentObject(offline)
+                .task { await account.restoreSession() }
+                .onChange(of: scenePhase) { phase in
+                    if phase != .active { offline.pauseForBackground() }
+                }
         }
     }
 }
@@ -17,17 +24,21 @@ struct HackerClientNativeApp: App {
 @MainActor
 final class AppStore: ObservableObject {
     @Published var selectedFeed: FeedKind = .top
+    @Published private(set) var lastStandardFeed: FeedKind = .top
     @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
     @Published private(set) var bookmarks: [Int: Story] = [:]
     @Published private(set) var visibleFeeds: Set<FeedKind> = Set(FeedKind.allCases)
+    @Published private(set) var scrollAnchors: [FeedKind: Int] = [:]
 
     private let client = HackerNewsClient()
+    private let database = NativeDatabase.shared
     private let pageSize = 20
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: "native.bookmarks"),
-           let saved = try? JSONDecoder().decode([Story].self, from: data) {
-            bookmarks = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
+        bookmarks = Dictionary(uniqueKeysWithValues: database.bookmarks().map { ($0.id, $0) })
+        if let value = UserDefaults.standard.string(forKey: "native.lastStandardFeed"),
+           let feed = FeedKind(rawValue: value), feed != .launch && feed != .arxiv {
+            lastStandardFeed = feed
         }
         if let savedFeeds = UserDefaults.standard.stringArray(forKey: "native.visibleFeeds") {
             visibleFeeds = Set(savedFeeds.compactMap(FeedKind.init(rawValue:)))
@@ -41,6 +52,10 @@ final class AppStore: ObservableObject {
 
     func select(_ feed: FeedKind) async {
         selectedFeed = feed
+        if feed != .launch && feed != .arxiv {
+            lastStandardFeed = feed
+            UserDefaults.standard.set(feed.rawValue, forKey: "native.lastStandardFeed")
+        }
         await loadFeed(refresh: feedStates[feed]?.stories.isEmpty ?? true)
     }
 
@@ -96,11 +111,25 @@ final class AppStore: ObservableObject {
     }
 
     func toggleBookmark(_ story: Story) {
-        if bookmarks[story.id] == nil { bookmarks[story.id] = story }
-        else { bookmarks.removeValue(forKey: story.id) }
-        let saved = bookmarks.values.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
-        if let data = try? JSONEncoder().encode(saved) {
-            UserDefaults.standard.set(data, forKey: "native.bookmarks")
+        if bookmarks[story.id] == nil {
+            bookmarks[story.id] = story
+            database.saveBookmark(story)
+        } else {
+            bookmarks.removeValue(forKey: story.id)
+            database.removeBookmark(id: story.id)
+        }
+    }
+
+    func upsertStory(_ story: Story) {
+        for feed in Array(feedStates.keys) {
+            guard var state = feedStates[feed],
+                  let index = state.stories.firstIndex(where: { $0.id == story.id }) else { continue }
+            state.stories[index] = story
+            feedStates[feed] = state
+        }
+        if bookmarks[story.id] != nil {
+            bookmarks[story.id] = story
+            database.saveBookmark(story)
         }
     }
 
@@ -110,6 +139,8 @@ final class AppStore: ObservableObject {
         else { visibleFeeds.remove(feed) }
         UserDefaults.standard.set(visibleFeeds.map(\.rawValue), forKey: "native.visibleFeeds")
     }
+
+    func setScrollAnchor(_ storyID: Int, for feed: FeedKind) { scrollAnchors[feed] = storyID }
 
     private func filteredIDs(_ hits: [AlgoliaHit], for feed: FeedKind) -> [Int] {
         hits.compactMap { hit in
@@ -137,52 +168,78 @@ struct FeedRootView: View {
 
     var body: some View {
         NavigationView {
-            List {
-                if let error = store.errorMessage {
-                    Text(error).foregroundColor(.red)
-                }
-                ForEach(Array(store.stories.enumerated()), id: \.element.id) { index, story in
-                    StoryRow(story: story, rank: index + 1)
-                        .onAppear {
-                            if story.id == store.stories.last?.id {
-                                Task { await store.loadFeed(refresh: false) }
+            ScrollViewReader { scrollProxy in
+                List {
+                    if let error = store.errorMessage {
+                        Text(error).foregroundColor(.red)
+                    }
+                    ForEach(Array(store.stories.enumerated()), id: \.element.id) { index, story in
+                        StoryRow(story: story, rank: index + 1)
+                            .id(story.id)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: VisibleStoryOffsets.self, value: [story.id: geometry.frame(in: .named("feedList")).minY])
+                            })
+                            .onAppear {
+                                if story.id == store.stories.last?.id {
+                                    Task { await store.loadFeed(refresh: false) }
+                                }
                             }
-                        }
-                }
-                if store.isLoading && store.stories.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-            }
-            .listStyle(.plain)
-            .navigationTitle("Hacker Client")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Menu {
-                        ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
-                            Button(feed.title) { Task { await store.select(feed) } }
-                        }
-                    } label: {
-                        Label(store.selectedFeed.title, systemImage: "line.3.horizontal.decrease")
+                    }
+                    if store.isLoading && store.stories.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity)
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack {
-                        NavigationLink(destination: SubmitStoryView()) {
-                            Image(systemName: "square.and.pencil")
-                        }
-                        Button {
-                            Task { await store.loadFeed(refresh: true) }
+                .coordinateSpace(name: "feedList")
+                .onPreferenceChange(VisibleStoryOffsets.self) { offsets in
+                    let visibleIDs = Set(store.stories.map(\.id))
+                    if let first = offsets.filter({ visibleIDs.contains($0.key) && $0.value >= 0 }).min(by: { $0.value < $1.value }) {
+                        store.setScrollAnchor(first.key, for: store.selectedFeed)
+                    }
+                }
+                .onChange(of: store.selectedFeed) { feed in
+                    guard let id = store.scrollAnchors[feed], store.stories.contains(where: { $0.id == id }) else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        scrollProxy.scrollTo(id, anchor: .top)
+                    }
+                }
+                .listStyle(.plain)
+                .navigationTitle("Hacker Client")
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Menu {
+                            ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
+                                Button(feed.title) { Task { await store.select(feed) } }
+                            }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
+                            Label(store.selectedFeed.title, systemImage: "line.3.horizontal.decrease")
                         }
-                        .disabled(store.isLoading)
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        HStack {
+                            NavigationLink(destination: SubmitStoryView()) {
+                                Image(systemName: "square.and.pencil")
+                            }
+                            Button {
+                                Task { await store.loadFeed(refresh: true) }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .disabled(store.isLoading)
+                        }
                     }
                 }
+                .refreshable { await store.loadFeed(refresh: true) }
+                .task { await store.loadFeed(refresh: true) }
             }
-            .refreshable { await store.loadFeed(refresh: true) }
         }
         .navigationViewStyle(.stack)
-        .task { await store.loadFeed(refresh: true) }
+    }
+}
+
+private struct VisibleStoryOffsets: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
@@ -269,5 +326,6 @@ private struct ExternalStoryView: View {
         }
         .navigationTitle(story.title)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if let url = story.url { openURL(url) } }
     }
 }
