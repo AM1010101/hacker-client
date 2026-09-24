@@ -23,7 +23,9 @@ struct SearchView: View {
                         .submitLabel(.search)
                         .accessibilityLabel("Search Hacker News")
                         .accessibilityHint("Type a query and submit to search Hacker News.")
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.vertical, 8)
                         .onChange(of: query) { value in
                             debounceTask?.cancel()
                             requestID += 1
