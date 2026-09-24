@@ -165,6 +165,24 @@ final class FeedRefreshTests: XCTestCase {
     }
 
     @MainActor
+    func testReturningToLoadedFeedDoesNotFetchAnotherPage() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/v0/topstories.json": try JSONSerialization.data(withJSONObject: Array(1...21)),
+            "/v0/newstories.json": Data("[101]".utf8)
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+
+        await store.select(.top)
+        await store.select(.new)
+        await store.select(.top)
+
+        XCTAssertEqual(FixtureURLProtocol.recordedRequests.filter { $0.url?.path == "/v0/topstories.json" }.count, 1)
+    }
+
+    @MainActor
     func testOneStoryRecordKeepsFeedAndBookmarkCountsInSync() async throws {
         FixtureURLProtocol.reset(
             responses: [

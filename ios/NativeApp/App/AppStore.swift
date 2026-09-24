@@ -59,7 +59,11 @@ final class AppStore: ObservableObject {
             lastStandardFeed = feed
             UserDefaults.standard.set(feed.rawValue, forKey: "native.lastStandardFeed")
         }
-        await loadFeed(refresh: feedStates[feed]?.storyIDs.isEmpty ?? true)
+        if let state = feedStates[feed],
+           state.nextIndex > 0 || !state.storyIDs.isEmpty || !state.ids.isEmpty || state.searchPage > 0 {
+            return
+        }
+        await loadFeed(refresh: true)
     }
 
     func loadFeed(refresh: Bool) async {
