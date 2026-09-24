@@ -81,12 +81,14 @@ enum NativeAppError: LocalizedError {
     case invalidResponse
     case httpStatus(Int)
     case itemUnavailable(Int)
+    case accountMessage(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidResponse: return "The server returned an invalid response."
         case .httpStatus(let status): return "The server returned HTTP \(status)."
         case .itemUnavailable(let id): return "Hacker News item \(id) is unavailable."
+        case .accountMessage(let message): return message
         }
     }
 }

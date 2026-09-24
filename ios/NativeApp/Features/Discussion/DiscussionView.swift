@@ -10,10 +10,14 @@ enum CommentSort: String, CaseIterable, Identifiable {
 
 struct DiscussionView: View {
     let story: Story
+    @EnvironmentObject private var account: AccountStore
     @State private var currentStory: Story
     @State private var comments: [Comment] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var showComposer = false
+    @State private var showAccount = false
+    @State private var voteError: String?
     @AppStorage("native.commentSort") private var sortRawValue = CommentSort.hackerNews.rawValue
 
     private let client = HackerNewsClient()
@@ -41,6 +45,17 @@ struct DiscussionView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(currentStory.title).font(.headline)
                     HStack {
+                        Button {
+                            guard account.isSignedIn else { showAccount = true; return }
+                            Task {
+                                do { _ = try await account.toggleVote(itemID: currentStory.id) }
+                                catch { voteError = error.localizedDescription }
+                            }
+                        } label: {
+                            Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                                .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
+                        }
+                        .buttonStyle(.plain)
                         Text("\(currentStory.score ?? 0) points")
                         Text("by \(currentStory.by ?? "unknown")")
                         Spacer()
@@ -75,6 +90,11 @@ struct DiscussionView: View {
                 HStack {
                     Text("Comments (\(currentStory.descendants ?? comments.count))")
                     Spacer()
+                    if account.isSignedIn {
+                        Button("Add comment") { showComposer = true }
+                    } else {
+                        Button("Sign in") { showAccount = true }
+                    }
                     if isLoading { ProgressView().scaleEffect(0.8) }
                 }
             }
@@ -92,6 +112,16 @@ struct DiscussionView: View {
         }
         .refreshable { await refresh() }
         .task { await refresh() }
+        .sheet(isPresented: $showComposer) {
+            CommentComposerView(parentID: currentStory.id, isReply: false) { await refresh() }
+                .environmentObject(account)
+        }
+        .sheet(isPresented: $showAccount) {
+            NavigationView { AccountView() }.environmentObject(account)
+        }
+        .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
+            Button("OK", role: .cancel) { voteError = nil }
+        } message: { Text(voteError ?? "Please try again.") }
     }
 
     @MainActor
@@ -114,12 +144,16 @@ private struct CommentBranch: View {
     let comment: Comment
     let sort: CommentSort
     let depth: Int
+    @EnvironmentObject private var account: AccountStore
 
     @State private var isExpanded = false
     @State private var isCollapsed = false
     @State private var isLoading = false
     @State private var children: [Comment] = []
     @State private var errorMessage: String?
+    @State private var showReply = false
+    @State private var showAccount = false
+    @State private var voteError: String?
     private let client = HackerNewsClient()
 
     private var orderedChildren: [Comment] {
@@ -144,6 +178,20 @@ private struct CommentBranch: View {
                 Text(comment.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
                     .font(.caption2).foregroundColor(.secondary)
                 Spacer()
+                Button {
+                    guard account.isSignedIn else { showAccount = true; return }
+                    Task {
+                        do { _ = try await account.toggleVote(itemID: comment.id) }
+                        catch { voteError = error.localizedDescription }
+                    }
+                } label: {
+                    Image(systemName: account.votedIDs.contains(comment.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                        .foregroundColor(account.votedIDs.contains(comment.id) ? .orange : .secondary)
+                }
+                .buttonStyle(.plain)
+                if account.isSignedIn, comment.isVisible {
+                    Button("Reply") { showReply = true }.font(.caption)
+                }
                 if let kids = comment.kids, !kids.isEmpty {
                     Button {
                         Task { await toggleReplies() }
@@ -179,6 +227,25 @@ private struct CommentBranch: View {
             }
         }
         .padding(.leading, min(CGFloat(depth) * 3, 18))
+        .sheet(isPresented: $showReply) {
+            CommentComposerView(parentID: comment.id, isReply: true) { await reloadReplies() }
+                .environmentObject(account)
+        }
+        .sheet(isPresented: $showAccount) {
+            NavigationView { AccountView() }.environmentObject(account)
+        }
+        .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
+            Button("OK", role: .cancel) { voteError = nil }
+        } message: { Text(voteError ?? "Please try again.") }
+    }
+
+    @MainActor
+    private func reloadReplies() async {
+        do {
+            let latestComment = try await client.fetchComment(id: comment.id)
+            children = try await client.fetchComments(ids: latestComment?.kids ?? comment.kids ?? [])
+        }
+        catch { errorMessage = error.localizedDescription }
     }
 
     @MainActor

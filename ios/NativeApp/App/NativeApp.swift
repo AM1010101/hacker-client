@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct HackerClientNativeApp: App {
     @StateObject private var store = AppStore()
+    @StateObject private var account = AccountStore()
 
     var body: some Scene {
         WindowGroup {
             NativeRootView()
                 .environmentObject(store)
+                .environmentObject(account)
         }
     }
 }
@@ -164,12 +166,17 @@ struct FeedRootView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task { await store.loadFeed(refresh: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
+                    HStack {
+                        NavigationLink(destination: SubmitStoryView()) {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        Button {
+                            Task { await store.loadFeed(refresh: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .disabled(store.isLoading)
                     }
-                    .disabled(store.isLoading)
                 }
             }
             .refreshable { await store.loadFeed(refresh: true) }
@@ -179,10 +186,13 @@ struct FeedRootView: View {
     }
 }
 
-private struct StoryRow: View {
+struct StoryRow: View {
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var account: AccountStore
     let story: Story
     let rank: Int
+    @State private var voteError: String?
+    @State private var showAccount = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -197,6 +207,18 @@ private struct StoryRow: View {
                 Text("by \(story.by ?? "unknown")")
                 Text(story.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
                 Spacer(minLength: 4)
+                Button {
+                    guard account.isSignedIn else { showAccount = true; return }
+                    Task {
+                        do { _ = try await account.toggleVote(itemID: story.id) }
+                        catch { voteError = error.localizedDescription }
+                    }
+                } label: {
+                    Image(systemName: account.votedIDs.contains(story.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                        .foregroundColor(account.votedIDs.contains(story.id) ? .orange : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(account.votedIDs.contains(story.id) ? "Undo upvote" : "Upvote")
                 NavigationLink(destination: DiscussionView(story: story)) {
                     Label("\(story.descendants ?? 0)", systemImage: "text.bubble")
                 }
@@ -211,6 +233,12 @@ private struct StoryRow: View {
             .foregroundColor(.secondary)
         }
         .padding(.vertical, 5)
+        .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
+            Button("OK", role: .cancel) { voteError = nil }
+        } message: { Text(voteError ?? "Please try again.") }
+        .sheet(isPresented: $showAccount) {
+            NavigationView { AccountView() }.environmentObject(account)
+        }
     }
 }
 

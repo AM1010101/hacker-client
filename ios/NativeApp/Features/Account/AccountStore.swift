@@ -1,0 +1,59 @@
+import Foundation
+import Combine
+
+@MainActor
+final class AccountStore: ObservableObject {
+    @Published private(set) var username: String?
+    @Published private(set) var votedIDs: Set<Int>
+    @Published private(set) var isBusy = false
+    @Published var errorMessage: String?
+
+    private let client = HNWebsiteClient()
+
+    init() {
+        username = UserDefaults.standard.string(forKey: "native.hnUser")
+        votedIDs = Set(UserDefaults.standard.array(forKey: "native.votedIDs") as? [Int] ?? [])
+    }
+
+    var isSignedIn: Bool { username != nil }
+
+    func signIn(username: String, password: String) async {
+        guard !isBusy else { return }
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        do {
+            let name = try await client.login(username: username, password: password)
+            self.username = name
+            UserDefaults.standard.set(name, forKey: "native.hnUser")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func signOut() async {
+        isBusy = true
+        defer { isBusy = false }
+        await client.logout()
+        username = nil
+        UserDefaults.standard.removeObject(forKey: "native.hnUser")
+    }
+
+    func toggleVote(itemID: Int) async throws -> Bool {
+        guard isSignedIn else { throw NativeAppError.account("Sign in to vote.") }
+        let voted = try await client.vote(itemID: itemID, wantUpvoted: !votedIDs.contains(itemID))
+        if voted { votedIDs.insert(itemID) } else { votedIDs.remove(itemID) }
+        UserDefaults.standard.set(Array(votedIDs), forKey: "native.votedIDs")
+        return voted
+    }
+
+    func postComment(parentID: Int, text: String, isReply: Bool) async throws {
+        guard isSignedIn else { throw NativeAppError.account("Sign in to comment.") }
+        try await client.postComment(parentID: parentID, text: text, isReply: isReply)
+    }
+
+    func submitStory(title: String, url: String, text: String) async throws {
+        guard isSignedIn else { throw NativeAppError.account("Sign in to submit a story.") }
+        try await client.submitStory(title: title, url: url, text: text)
+    }
+}

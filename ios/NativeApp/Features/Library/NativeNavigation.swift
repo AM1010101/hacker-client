@@ -127,7 +127,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Account") {
-                    NavigationLink("Sign in to Hacker News") { AccountPlaceholderView() }
+                    NavigationLink("Hacker News account") { AccountView() }
                 }
                 Section("Feed") {
                     ForEach(FeedKind.allCases.filter { $0 != .top }) { feed in
@@ -143,12 +143,5 @@ struct SettingsView: View {
             .navigationTitle("Settings")
         }
         .navigationViewStyle(.stack)
-    }
-}
-
-private struct AccountPlaceholderView: View {
-    var body: some View {
-        Text("Hacker News sign in will be available in a later native build.")
-            .padding().navigationTitle("Account")
     }
 }
