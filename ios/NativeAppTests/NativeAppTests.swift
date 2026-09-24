@@ -486,6 +486,40 @@ final class HNWebsiteClientTests: XCTestCase {
     }
 }
 
+final class AccountStoreTests: XCTestCase {
+    @MainActor
+    func testNetworkFailureDoesNotClearSavedAccountName() async {
+        UserDefaults.standard.set("ada", forKey: "native.hnUser")
+        defer { UserDefaults.standard.removeObject(forKey: "native.hnUser") }
+        FixtureURLProtocol.reset()
+        let store = AccountStore(client: HNWebsiteClient(session: fixtureSession()))
+
+        await store.restoreSession()
+
+        XCTAssertEqual(store.username, "ada")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "native.hnUser"), "ada")
+    }
+
+    @MainActor
+    func testConfirmedExpiredSessionClearsSavedAccountName() async {
+        UserDefaults.standard.set("ada", forKey: "native.hnUser")
+        defer { UserDefaults.standard.removeObject(forKey: "native.hnUser") }
+        FixtureURLProtocol.reset(responses: ["/news": Data("<html>signed out</html>".utf8)])
+        let store = AccountStore(client: HNWebsiteClient(session: fixtureSession()))
+
+        await store.restoreSession()
+
+        XCTAssertNil(store.username)
+        XCTAssertNil(UserDefaults.standard.string(forKey: "native.hnUser"))
+    }
+
+    private func fixtureSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+}
+
 final class NativeModelTests: XCTestCase {
     func testStoryShowsCleanSourceDomain() {
         let story = Story(id: 1, by: nil, title: "A story", url: URL(string: "https://www.example.com/article"), text: nil, score: nil, time: nil, descendants: nil, kids: nil, type: nil, deleted: nil, dead: nil)

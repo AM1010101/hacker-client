@@ -8,9 +8,10 @@ final class AccountStore: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var errorMessage: String?
 
-    private let client = HNWebsiteClient()
+    private let client: HNWebsiteClient
 
-    init() {
+    init(client: HNWebsiteClient = HNWebsiteClient()) {
+        self.client = client
         username = UserDefaults.standard.string(forKey: "native.hnUser")
         votedIDs = Set(UserDefaults.standard.array(forKey: "native.votedIDs") as? [Int] ?? [])
     }
@@ -24,6 +25,9 @@ final class AccountStore: ObservableObject {
             username = name
             UserDefaults.standard.set(name, forKey: "native.hnUser")
         } catch {
+            guard let appError = error as? NativeAppError,
+                  case .accountMessage(let message) = appError,
+                  message == "Hacker News session has expired." else { return }
             username = nil
             UserDefaults.standard.removeObject(forKey: "native.hnUser")
         }
