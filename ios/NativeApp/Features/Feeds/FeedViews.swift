@@ -135,7 +135,7 @@ struct StoryRow: View {
                     }
                 } label: {
                     Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
+                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? Color(red: 0.65, green: 0.27, blue: 0.0) : .primary)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -149,6 +149,7 @@ struct StoryRow: View {
                 .buttonStyle(.plain)
                 Button { store.toggleBookmark(currentStory) } label: {
                     Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
+                        .foregroundColor(.primary)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
