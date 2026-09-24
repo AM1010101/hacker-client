@@ -100,7 +100,7 @@ struct DiscussionView: View {
                     Text(errorMessage).foregroundColor(.red)
                 }
                 ForEach(orderedComments) { comment in
-                    CommentBranch(comment: comment, sort: sort, depth: 0, isOffline: isOffline)
+                    CommentBranch(comment: comment, storyID: currentStory.id, sort: sort, depth: 0, isOffline: isOffline)
                         .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
@@ -144,7 +144,12 @@ struct DiscussionView: View {
             if isOffline, let latest = offline.stories().first(where: { $0.id == story.id }) { currentStory = latest }
         }
         .sheet(isPresented: $showComposer) {
-            CommentComposerView(parentID: currentStory.id, isReply: false) { await refresh() }
+            CommentComposerView(parentID: currentStory.id, isReply: false) { text in
+                let count = currentStory.descendants ?? comments.count
+                comments.append(.pending(author: account.username ?? "", body: text))
+                currentStory.descendants = count + 1
+                store.upsertStory(currentStory)
+            }
                 .environmentObject(account)
         }
         .sheet(isPresented: $showAccount) {
@@ -179,11 +184,13 @@ struct DiscussionView: View {
 
 private struct CommentBranch: View {
     let comment: Comment
+    let storyID: Int
     let sort: CommentSort
     let depth: Int
     let isOffline: Bool
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var offline: OfflineSnapshotManager
+    @EnvironmentObject private var store: AppStore
 
     @State private var isExpanded = false
     @State private var isCollapsed = false
@@ -213,11 +220,12 @@ private struct CommentBranch: View {
                         .font(.caption2).frame(width: 15)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(isCollapsed ? "Expand comment" : "Collapse comment")
                 Text(comment.by ?? "[deleted]").font(.caption.weight(.semibold))
                 Text(comment.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
                     .font(.caption2).foregroundColor(.secondary)
                 Spacer()
-                if !isOffline {
+                if !isOffline, comment.id > 0 {
                     Button {
                         guard account.isSignedIn else { showAccount = true; return }
                         Task {
@@ -229,8 +237,9 @@ private struct CommentBranch: View {
                             .foregroundColor(account.votedIDs.contains(comment.id) ? .orange : .secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(account.votedIDs.contains(comment.id) ? "Undo comment upvote" : "Upvote comment")
                 }
-                if !isOffline, account.isSignedIn, comment.isVisible {
+                if !isOffline, comment.id > 0, account.isSignedIn, comment.isVisible {
                     Button("Reply") { showReply = true }.font(.caption)
                 }
                 if let kids = comment.kids, !kids.isEmpty {
@@ -244,6 +253,7 @@ private struct CommentBranch: View {
                         .font(.caption)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(isExpanded ? "Hide replies" : "Show \(kids.count) replies")
                 }
             }
             if !isCollapsed {
@@ -258,7 +268,7 @@ private struct CommentBranch: View {
                 }
                 if isExpanded {
                     ForEach(orderedChildren) { child in
-                        CommentBranch(comment: child, sort: sort, depth: depth + 1, isOffline: isOffline)
+                        CommentBranch(comment: child, storyID: storyID, sort: sort, depth: depth + 1, isOffline: isOffline)
                             .padding(.leading, 14)
                             .overlay(alignment: .leading) {
                                 Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
@@ -269,7 +279,11 @@ private struct CommentBranch: View {
         }
         .padding(.leading, min(CGFloat(depth) * 3, 18))
         .sheet(isPresented: $showReply) {
-            CommentComposerView(parentID: comment.id, isReply: true) { await reloadReplies() }
+            CommentComposerView(parentID: comment.id, isReply: true) { text in
+                children.append(.pending(author: account.username ?? "", body: text))
+                isExpanded = true
+                store.incrementReplyCount(for: storyID)
+            }
                 .environmentObject(account)
         }
         .sheet(isPresented: $showAccount) {
@@ -281,15 +295,6 @@ private struct CommentBranch: View {
         .onChange(of: offline.comments(for: comment.id).count) { _ in
             if isOffline, isExpanded { children = offline.comments(for: comment.id) }
         }
-    }
-
-    @MainActor
-    private func reloadReplies() async {
-        do {
-            let latestComment = try await client.fetchComment(id: comment.id)
-            children = try await client.fetchComments(ids: latestComment?.kids ?? comment.kids ?? [])
-        }
-        catch { errorMessage = error.localizedDescription }
     }
 
     @MainActor

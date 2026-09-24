@@ -98,6 +98,27 @@ final class FeedRefreshTests: XCTestCase {
         XCTAssertEqual(store.stories.first?.descendants, 14)
     }
 
+    @MainActor
+    func testOptimisticCommentCountUpdatesFeedAndSavedStory() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/v0/topstories.json": Data("[101]".utf8),
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json"))
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+
+        await store.select(.top)
+        let story = try XCTUnwrap(store.stories.first)
+        store.toggleBookmark(story)
+        store.incrementReplyCount(for: story.id)
+
+        XCTAssertEqual(store.stories.first?.descendants, 13)
+        XCTAssertEqual(store.bookmarks[story.id]?.descendants, 13)
+        XCTAssertEqual(database.bookmarks().first?.descendants, 13)
+    }
+
     private func fixtureURL(_ name: String, extension ext: String) -> URL {
         Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
     }
@@ -221,6 +242,17 @@ final class NativeDatabaseTests: XCTestCase {
         XCTAssertEqual(database.bookmarks(), [updated])
         database.removeBookmark(id: updated.id)
         XCTAssertTrue(database.bookmarks().isEmpty)
+    }
+}
+
+final class CommentModelTests: XCTestCase {
+    func testPendingCommentFormatsPlainTextAsSafeHTML() {
+        let comment = Comment.pending(author: "ada", body: "First <script>alert(1)</script>\nline\n\nsecond & final")
+
+        XCTAssertEqual(comment.by, "ada")
+        XCTAssertTrue(comment.id < 0)
+        XCTAssertTrue(comment.isVisible)
+        XCTAssertEqual(comment.text, "<p>First &lt;script&gt;alert(1)&lt;/script&gt;<br>line</p><p>second &amp; final</p>")
     }
 }
 

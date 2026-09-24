@@ -141,6 +141,20 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func incrementReplyCount(for storyID: Int) {
+        for feed in Array(feedStates.keys) {
+            guard var state = feedStates[feed],
+                  let index = state.stories.firstIndex(where: { $0.id == storyID }) else { continue }
+            state.stories[index].descendants = (state.stories[index].descendants ?? 0) + 1
+            feedStates[feed] = state
+        }
+        if var story = bookmarks[storyID] {
+            story.descendants = (story.descendants ?? 0) + 1
+            bookmarks[storyID] = story
+            database.saveBookmark(story)
+        }
+    }
+
     func setFeed(_ feed: FeedKind, visible: Bool) {
         guard feed != .top else { return }
         if visible { visibleFeeds.insert(feed) }

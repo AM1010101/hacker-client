@@ -121,7 +121,7 @@ struct SubmitStoryView: View {
 struct CommentComposerView: View {
     let parentID: Int
     let isReply: Bool
-    let onPosted: () async -> Void
+    let onPosted: (String) async -> Void
 
     @EnvironmentObject private var account: AccountStore
     @Environment(\.dismiss) private var dismiss
@@ -155,8 +155,9 @@ struct CommentComposerView: View {
         errorMessage = nil
         defer { isPosting = false }
         do {
-            try await account.postComment(parentID: parentID, text: text, isReply: isReply)
-            await onPosted()
+            let postedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await account.postComment(parentID: parentID, text: postedText, isReply: isReply)
+            await onPosted(postedText)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

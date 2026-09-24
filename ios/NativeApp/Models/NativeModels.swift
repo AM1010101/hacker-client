@@ -61,6 +61,32 @@ struct Comment: Codable, Identifiable, Hashable {
     var dead: Bool?
 
     var isVisible: Bool { deleted != true && dead != true }
+
+    static func pending(author: String, body: String) -> Comment {
+        let paragraphs = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: "\n\n")
+            .map { paragraph in
+                "<p>\(escapeCommentHTML(paragraph).replacingOccurrences(of: "\n", with: "<br>"))</p>"
+            }
+            .joined()
+        return Comment(
+            id: -Int.random(in: 1...Int.max),
+            by: author,
+            text: paragraphs,
+            time: Int(Date().timeIntervalSince1970),
+            kids: [],
+            deleted: false,
+            dead: false
+        )
+    }
+}
+
+private func escapeCommentHTML(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "'", with: "&#39;")
 }
 
 struct AlgoliaHit: Decodable, Identifiable {
