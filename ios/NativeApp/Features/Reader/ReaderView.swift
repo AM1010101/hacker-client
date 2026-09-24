@@ -168,18 +168,32 @@ private struct ReaderWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard navigationAction.navigationType == .linkActivated,
-                  let target = navigationAction.request.url else {
+            guard let target = navigationAction.request.url else {
+                decisionHandler(.cancel)
+                return
+            }
+
+            if let offlineHTMLURL = parent.offlineHTMLURL {
+                let directory = offlineHTMLURL.deletingLastPathComponent().standardizedFileURL.path + "/"
+                let targetPath = target.standardizedFileURL.path
+                guard target.isFileURL, targetPath.hasPrefix(directory), navigationAction.navigationType != .linkActivated else {
+                    decisionHandler(.cancel)
+                    return
+                }
                 decisionHandler(.allow)
                 return
             }
-            guard parent.offlineHTMLURL == nil else { decisionHandler(.cancel); return }
+
             guard let scheme = target.scheme?.lowercased(), ["http", "https"].contains(scheme), target.host != nil else {
                 decisionHandler(.cancel)
                 return
             }
-            UIApplication.shared.open(target, options: [:])
-            decisionHandler(.cancel)
+            if navigationAction.navigationType == .linkActivated {
+                UIApplication.shared.open(target, options: [:])
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.allow)
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
