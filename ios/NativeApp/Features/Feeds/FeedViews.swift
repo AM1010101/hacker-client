@@ -118,7 +118,7 @@ struct StoryRow: View {
                 if let domain = currentStory.sourceDomain { Text(domain).lineLimit(1) }
             }
             .font(.caption)
-            .foregroundColor(.secondary)
+            .foregroundColor(.primary)
             HStack(spacing: 8) {
                 Spacer(minLength: 4)
                 Button {
