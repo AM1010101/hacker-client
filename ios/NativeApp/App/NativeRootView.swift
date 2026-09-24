@@ -31,7 +31,15 @@ private enum NativeTab: String, CaseIterable, Hashable {
 struct NativeRootView: View {
     @AppStorage("native.appearance") private var appearance = "System"
     @EnvironmentObject private var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab: NativeTab = .feeds
+
+    private var accentColor: Color {
+        if appearance == "Dark" || (appearance == "System" && colorScheme == .dark) {
+            return Color(red: 0.48, green: 0.74, blue: 1.0)
+        }
+        return Color(red: 0.0, green: 0.25, blue: 0.5)
+    }
 
     private var visibleTabs: [NativeTab] {
         NativeTab.allCases.filter { tab in
@@ -55,7 +63,7 @@ struct NativeRootView: View {
             tabBar
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .tint(Color(red: 0.0, green: 0.25, blue: 0.5))
+        .tint(accentColor)
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
         .onChange(of: store.showSavedTab) { isVisible in
             if !isVisible, selectedTab == .saved { selectedTab = .feeds }
@@ -82,7 +90,7 @@ struct NativeRootView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(selectedTab == tab ? Color(red: 0.0, green: 0.25, blue: 0.5) : .primary)
+                .foregroundColor(selectedTab == tab ? accentColor : .primary)
                 .accessibilityLabel(tab.title)
                 .accessibilityIdentifier("tab-\(tab.rawValue)")
                 .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
