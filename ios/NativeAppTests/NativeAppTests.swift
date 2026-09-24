@@ -358,6 +358,29 @@ final class HNWebsiteClientTests: XCTestCase {
         XCTAssertEqual(decodedSubmissionBody["url"], "https://example.com/story")
     }
 
+    func testExpiredSessionAndRejectedCommentReturnClearErrors() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/news": Data("<html>signed out</html>".utf8),
+            "/item?id=42": try Data(contentsOf: fixtureURL("comment-form", extension: "html")),
+            "/comment": Data("Please try again".utf8)
+        ])
+        let client = HNWebsiteClient(session: fixtureSession())
+
+        do {
+            _ = try await client.whoAmI()
+            XCTFail("An unsigned Hacker News response must not restore an account session.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Hacker News session has expired.")
+        }
+
+        do {
+            try await client.postComment(parentID: 42, text: "Rejected", isReply: false)
+            XCTFail("A rejected Hacker News response must be reported.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Hacker News rejected the comment. Try again.")
+        }
+    }
+
     func testVoteUsesSignedLinkAndConfirmsResult() async throws {
         FixtureURLProtocol.reset(sequences: [
             "/item?id=101": [try Data(contentsOf: fixtureURL("vote-unvoted", extension: "html")), try Data(contentsOf: fixtureURL("vote-upvoted", extension: "html"))],
@@ -368,6 +391,22 @@ final class HNWebsiteClientTests: XCTestCase {
         let isUpvoted = try await client.vote(itemID: 101, wantUpvoted: true)
         XCTAssertTrue(isUpvoted)
         XCTAssertEqual(FixtureURLProtocol.recordedRequests.map { $0.url?.path }, ["/item", "/vote", "/item"])
+    }
+
+    func testVoteRejectsAnOffsiteSignedLink() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/item?id=101": Data(#"<a id="me" href="user?id=ada">ada</a><a id="up_101" href="https://evil.example/vote?id=101&amp;how=up&amp;auth=stale">vote</a>"#.utf8)
+        ])
+        let client = HNWebsiteClient(session: fixtureSession())
+
+        do {
+            _ = try await client.vote(itemID: 101, wantUpvoted: true)
+            XCTFail("The client must reject signed vote links from another origin.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Hacker News did not provide a valid vote link.")
+        }
+
+        XCTAssertEqual(FixtureURLProtocol.recordedRequests.count, 1)
     }
 
     private func fixtureURL(_ name: String, extension ext: String) -> URL {
