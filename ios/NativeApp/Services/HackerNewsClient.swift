@@ -61,18 +61,23 @@ struct HackerNewsClient {
     }
 
     func fetchComments(ids: [Int]) async throws -> [Comment] {
-        try await withThrowingTaskGroup(of: (Int, Comment?).self) { group in
-            for (index, id) in ids.enumerated() {
-                group.addTask {
-                    return (index, try await fetchComment(id: id))
+        var comments: [Comment] = []
+        for start in stride(from: 0, to: ids.count, by: 20) {
+            let end = min(start + 20, ids.count)
+            let batch = Array(ids[start..<end])
+            let loaded = try await withThrowingTaskGroup(of: (Int, Comment?).self) { group in
+                for (index, id) in batch.enumerated() {
+                    group.addTask { (index, try await fetchComment(id: id)) }
                 }
+                var indexed: [(Int, Comment)] = []
+                for try await (index, comment) in group {
+                    if let comment { indexed.append((index, comment)) }
+                }
+                return indexed.sorted { $0.0 < $1.0 }.map(\.1)
             }
-            var indexed: [(Int, Comment)] = []
-            for try await (index, comment) in group {
-                if let comment { indexed.append((index, comment)) }
-            }
-            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+            comments.append(contentsOf: loaded)
         }
+        return comments
     }
 
     func search(_ query: String, page: Int = 0) async throws -> AlgoliaResponse {
@@ -83,6 +88,13 @@ struct HackerNewsClient {
             URLQueryItem(name: "page", value: String(page))
         ]
         return try await get(components.url!, as: AlgoliaResponse.self)
+    }
+
+    func searchStories(_ query: String, page: Int = 0) async throws -> HydratedSearchPage {
+        let response = try await search(query, page: page)
+        let ids = response.hits.compactMap { Int($0.objectID) }
+        let stories = try await fetchStories(ids: ids)
+        return HydratedSearchPage(stories: stories, page: response.page, pageCount: response.nbPages)
     }
 
     func themedStories(_ tag: String, page: Int = 0) async throws -> AlgoliaResponse {
@@ -111,6 +123,12 @@ struct HackerNewsClient {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(type, from: data)
     }
+}
+
+struct HydratedSearchPage {
+    var stories: [Story]
+    var page: Int
+    var pageCount: Int
 }
 
 struct DiscussionData {

@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 @testable import NativeApp
 
 final class HNHTMLParserTests: XCTestCase {
@@ -28,10 +29,10 @@ final class HNHTMLParserTests: XCTestCase {
 
 final class HackerNewsClientTests: XCTestCase {
     func testReadsFeedAndCurrentStoryCountsFromFixtures() async throws {
-        FixtureURLProtocol.responses = [
+        FixtureURLProtocol.reset(responses: [
             "/v0/topstories.json": try Data(contentsOf: fixtureURL("topstories", extension: "json")),
             "/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json"))
-        ]
+        ])
         let client = HackerNewsClient(session: fixtureSession())
         let ids = try await client.fetchFeedIDs(.top)
         let stories = try await client.fetchStoriesStrict(ids: [ids[0]])
@@ -41,11 +42,11 @@ final class HackerNewsClientTests: XCTestCase {
     }
 
     func testOpeningDiscussionUsesLatestCountAndCommentIDs() async throws {
-        FixtureURLProtocol.responses = [
+        FixtureURLProtocol.reset(responses: [
             "/v0/item/101.json": try Data(contentsOf: fixtureURL("story-refreshed", extension: "json")),
             "/v0/item/201.json": try Data(contentsOf: fixtureURL("comment-201", extension: "json")),
             "/v0/item/202.json": try Data(contentsOf: fixtureURL("comment-202", extension: "json"))
-        ]
+        ])
 
         let discussion = try await HackerNewsClient(session: fixtureSession()).fetchDiscussion(storyID: 101)
 
@@ -55,13 +56,14 @@ final class HackerNewsClientTests: XCTestCase {
     }
 
     func testDecodesAlgoliaSearchPage() async throws {
-        FixtureURLProtocol.responses = [
-            "/api/v1/search": try Data(contentsOf: fixtureURL("algolia", extension: "json"))
-        ]
-        let response = try await HackerNewsClient(session: fixtureSession()).search("native iOS")
-        XCTAssertEqual(response.hits.first?.objectID, "101")
-        XCTAssertEqual(response.hits.first?.numComments, 12)
-        XCTAssertEqual(response.nbPages, 4)
+        FixtureURLProtocol.reset(responses: [
+            "/api/v1/search": try Data(contentsOf: fixtureURL("algolia", extension: "json")),
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json"))
+        ])
+        let response = try await HackerNewsClient(session: fixtureSession()).searchStories("native iOS")
+        XCTAssertEqual(response.stories.first?.id, 101)
+        XCTAssertEqual(response.stories.first?.descendants, 12)
+        XCTAssertEqual(response.pageCount, 4)
     }
 
     private func fixtureURL(_ name: String, extension ext: String) -> URL {
@@ -89,6 +91,80 @@ final class NativeDatabaseTests: XCTestCase {
         XCTAssertEqual(database.bookmarks(), [updated])
         database.removeBookmark(id: updated.id)
         XCTAssertTrue(database.bookmarks().isEmpty)
+    }
+}
+
+final class HNWebsiteClientTests: XCTestCase {
+    func testLoginKeepsSessionCookieAndLogoutClearsIt() async throws {
+        FixtureURLProtocol.reset(
+            responses: ["/login": try Data(contentsOf: fixtureURL("login", extension: "html")), "/news": try Data(contentsOf: fixtureURL("login", extension: "html"))],
+            headers: ["/login": ["Set-Cookie": "user=ada; Path=/; Secure"]]
+        )
+        let session = fixtureSession()
+        let client = HNWebsiteClient(session: session)
+
+        let signedInAs = try await client.login(username: "ada", password: "secret")
+        XCTAssertEqual(signedInAs, "ada")
+        let currentUser = try await client.whoAmI()
+        XCTAssertEqual(currentUser, "ada")
+        let newsRequest = try XCTUnwrap(FixtureURLProtocol.recordedRequests.first { $0.url?.path == "/news" })
+        XCTAssertEqual(newsRequest.value(forHTTPHeaderField: "Cookie"), "user=ada")
+
+        await client.logout()
+        XCTAssertFalse((session.configuration.httpCookieStorage?.cookies(for: URL(string: "https://news.ycombinator.com")!) ?? []).contains { $0.name == "user" })
+    }
+
+    func testCommentAndStorySubmissionEncodeHackerNewsFormFields() async throws {
+        FixtureURLProtocol.reset(responses: [
+            "/reply?id=42": try Data(contentsOf: fixtureURL("comment-form", extension: "html")),
+            "/comment": Data("<html>posted</html>".utf8),
+            "/submit": try Data(contentsOf: fixtureURL("submit-form", extension: "html")),
+            "/r": Data("<html>submitted</html>".utf8)
+        ])
+        let client = HNWebsiteClient(session: fixtureSession())
+
+        try await client.postComment(parentID: 42, text: "A reply", isReply: true)
+        try await client.submitStory(title: "Native testing", url: "https://example.com/story", text: "")
+
+        let commentBody = try XCTUnwrap(formFields(for: "/comment"))
+        XCTAssertEqual(commentBody["parent"], "42")
+        XCTAssertEqual(commentBody["hmac"], "token-123")
+        XCTAssertEqual(commentBody["text"], "A reply")
+        let submissionBody = try XCTUnwrap(formFields(for: "/r"))
+        XCTAssertEqual(submissionBody["fnid"], "submit-456")
+        XCTAssertEqual(submissionBody["fnop"], "submit-page")
+        XCTAssertEqual(submissionBody["title"], "Native testing")
+        XCTAssertEqual(submissionBody["url"], "https://example.com/story")
+    }
+
+    func testVoteUsesSignedLinkAndConfirmsResult() async throws {
+        FixtureURLProtocol.reset(sequences: [
+            "/item?id=101": [try Data(contentsOf: fixtureURL("vote-unvoted", extension: "html")), try Data(contentsOf: fixtureURL("vote-upvoted", extension: "html"))],
+            "/vote?id=101&how=up&auth=abc": [Data("<html>voted</html>".utf8)]
+        ])
+        let client = HNWebsiteClient(session: fixtureSession())
+
+        let isUpvoted = try await client.vote(itemID: 101, wantUpvoted: true)
+        XCTAssertTrue(isUpvoted)
+        XCTAssertEqual(FixtureURLProtocol.recordedRequests.map { $0.url?.path }, ["/item", "/vote", "/item"])
+    }
+
+    private func fixtureURL(_ name: String, extension ext: String) -> URL {
+        Bundle(for: Self.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
+    }
+
+    private func fixtureSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    private func formFields(for path: String) -> [String: String]? {
+        guard let request = FixtureURLProtocol.recordedRequests.first(where: { $0.url?.path == path }),
+              let body = request.httpBody,
+              let bodyString = String(data: body, encoding: .utf8),
+              let components = URLComponents(string: "https://example.com/?\(bodyString)") else { return nil }
+        return Dictionary(components.queryItems?.map { ($0.name, $0.value ?? "") } ?? [], uniquingKeysWith: { _, last in last })
     }
 }
 
@@ -124,13 +200,36 @@ final class ReaderHTMLSanitizerTests: XCTestCase {
 
 private final class FixtureURLProtocol: URLProtocol {
     static var responses: [String: Data] = [:]
+    static var sequences: [String: [Data]] = [:]
+    static var responseHeaders: [String: [String: String]] = [:]
+    static var recordedRequests: [URLRequest] = []
+    private static let lock = NSLock()
+
+    static func reset(responses: [String: Data] = [:], sequences: [String: [Data]] = [:], headers: [String: [String: String]] = [:]) {
+        lock.lock()
+        self.responses = responses
+        self.sequences = sequences
+        self.responseHeaders = headers
+        recordedRequests = []
+        lock.unlock()
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let path = request.url?.path, let data = Self.responses[path],
-              let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]) else {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: NativeAppError.invalidResponse)
+            return
+        }
+        let route = url.path + (url.query.map { "?\($0)" } ?? "")
+        Self.lock.lock()
+        Self.recordedRequests.append(request)
+        let data = Self.sequences[route]?.isEmpty == false ? Self.sequences[route]!.removeFirst() : (Self.responses[route] ?? Self.responses[url.path])
+        let headers = Self.responseHeaders[route] ?? Self.responseHeaders[url.path] ?? [:]
+        Self.lock.unlock()
+        guard let data,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html"] .merging(headers, uniquingKeysWith: { _, new in new })) else {
             client?.urlProtocol(self, didFailWithError: NativeAppError.invalidResponse)
             return
         }

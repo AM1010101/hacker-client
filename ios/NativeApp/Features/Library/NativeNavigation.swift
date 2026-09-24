@@ -118,15 +118,12 @@ struct SearchView: View {
         defer { if requestID == self.requestID { isLoading = false } }
         do {
             let requestedPage = nextPage ? page : 0
-            let response = try await client.search(normalized, page: requestedPage)
+            let response = try await client.searchStories(normalized, page: requestedPage)
             guard requestID == self.requestID, normalized == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            let ids = response.hits.compactMap { Int($0.objectID) }
-            let loaded = try await client.fetchStories(ids: ids)
-            guard requestID == self.requestID, normalized == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            if nextPage { stories.append(contentsOf: loaded) }
-            else { stories = loaded }
+            if nextPage { stories.append(contentsOf: response.stories) }
+            else { stories = response.stories }
             page = response.page + 1
-            hasMore = page < response.nbPages
+            hasMore = page < response.pageCount
         } catch {
             if requestID == self.requestID { errorMessage = error.localizedDescription }
         }

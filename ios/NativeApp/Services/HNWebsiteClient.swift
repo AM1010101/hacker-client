@@ -26,8 +26,9 @@ struct HNWebsiteClient {
         if let html = try? await get("/news"), let href = HNHTMLParser.anchorHref(in: html, id: "logout") {
             _ = try? await get(href)
         }
-        if let cookies = HTTPCookieStorage.shared.cookies(for: root) {
-            for cookie in cookies { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        let cookieStorage = session.configuration.httpCookieStorage ?? HTTPCookieStorage.shared
+        if let cookies = cookieStorage.cookies(for: root) {
+            for cookie in cookies { cookieStorage.deleteCookie(cookie) }
         }
     }
 
