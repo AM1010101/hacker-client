@@ -37,9 +37,7 @@ final class NativeAppAccessibilityUITests: XCTestCase {
                 XCTContext.runActivity(named: "Capture accessibility audit screen") { activity in
                     activity.add(attachment)
                 }
-                let unattributedContrast = issue.auditType == .contrast && element == nil
-                if unattributedContrast { print("Unattributed contrast report captured for review; continuing the audit.") }
-                return unattributedContrast
+                return false
             })
         }
     }
