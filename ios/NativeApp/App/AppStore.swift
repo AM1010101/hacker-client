@@ -10,7 +10,7 @@ final class AppStore: ObservableObject {
             }
         }
     }
-    @Published private(set) var candidates: [Story] = []
+    @Published private(set) var candidates: [Story] = [] { didSet { cachedPicks = nil } }
     @Published private(set) var curating = false
     @Published private(set) var curatorError: String?
 
@@ -51,7 +51,10 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private var cachedPicks: (feed: PersonalFeed, unread: Bool, rows: [PersonalFeed.Pick])?
+
     func picks(for feed: PersonalFeed, unread: Bool) -> [PersonalFeed.Pick] {
+        if let cachedPicks, cachedPicks.feed == feed, cachedPicks.unread == unread { return cachedPicks.rows }
         var interests = [String: Int]()
         if feed.learn {
             for story in storiesByID.values {
@@ -64,12 +67,15 @@ final class AppStore: ObservableObject {
             }
         }
         let pool = candidates.filter { !history.hidden.contains($0.id) && (!unread || history.read[$0.id] == nil) }
-        return feed.rank(pool, interests: interests)
+        let rows = feed.rank(pool, interests: interests)
+        cachedPicks = (feed, unread, rows)
+        return rows
     }
 
     @Published var history = (try? JSONDecoder().decode(ReadingHistory.self,
         from: UserDefaults.standard.data(forKey: "native.history") ?? Data())) ?? ReadingHistory() {
         didSet {
+            cachedPicks = nil
             if let data = try? JSONEncoder().encode(history) {
                 UserDefaults.standard.set(data, forKey: "native.history")
             }
@@ -79,11 +85,11 @@ final class AppStore: ObservableObject {
     @Published private(set) var lastStandardFeed: FeedKind = .top
     @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
     @Published private(set) var storiesByID: [Int: Story] = [:]
-    @Published private(set) var bookmarkedIDs: Set<Int> = []
+    @Published private(set) var bookmarkedIDs: Set<Int> = [] { didSet { cachedPicks = nil } }
     @Published private(set) var visibleFeeds: Set<FeedKind> = Set(FeedKind.allCases)
     @Published private(set) var showSavedTab = true
     @Published private(set) var showOfflineTab = true
-    @Published private(set) var scrollAnchors: [FeedKind: Int] = [:]
+    private(set) var scrollAnchors: [FeedKind: Int] = [:]
     @Published private(set) var feedScrollToTopRequest = 0
 
     private let client: HackerNewsClient
@@ -207,6 +213,8 @@ final class AppStore: ObservableObject {
     }
 
     func upsertStory(_ story: Story) {
+        if storiesByID[story.id] == story { return }
+        cachedPicks = nil
         storiesByID[story.id] = story
         if bookmarkedIDs.contains(story.id) {
             database.saveBookmark(story)
@@ -241,7 +249,9 @@ final class AppStore: ObservableObject {
         UserDefaults.standard.set(visible, forKey: "native.showOffline")
     }
 
-    func setScrollAnchor(_ storyID: Int, for feed: FeedKind) { scrollAnchors[feed] = storyID }
+    func setScrollAnchor(_ storyID: Int, for feed: FeedKind) {
+        if scrollAnchors[feed] != storyID { scrollAnchors[feed] = storyID }
+    }
 
     func requestFeedScrollToTop() { feedScrollToTopRequest += 1 }
 
@@ -280,6 +290,7 @@ struct ReadingHistory: Codable {
     }
 
     mutating func hide(_ id: Int) { hidden.insert(id) }
+    mutating func unhide(_ id: Int) { hidden.remove(id) }
     mutating func restore() { hidden.removeAll() }
 
     mutating func visit(_ id: Int, at date: Date) {

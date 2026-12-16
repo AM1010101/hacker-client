@@ -220,20 +220,28 @@ struct PersonalFeed: Codable, Identifiable, Equatable {
     func rank(_ candidates: [Story], interests: [String: Int] = [:]) -> [Pick] {
         let include = Set(Self.phrases(topics)).sorted()
         let exclude = Self.phrases(avoid)
+        let phrases = Dictionary(uniqueKeysWithValues: Set(include + exclude).filter { $0.contains(" ") }
+            .map { ($0, $0.split(separator: " ").map(String.init)) })
         var seen = Set<Int>()
         var matches = [Pick]()
         var extras = [Pick]()
         for story in candidates {
-            guard seen.insert(story.id).inserted, story.dead != true, story.deleted != true,
-                  !blocked.contains(story.sourceDomain ?? "") else { continue }
+            guard seen.insert(story.id).inserted, story.dead != true, story.deleted != true else { continue }
+            let host = story.sourceDomain ?? ""
+            guard !blocked.contains(host) else { continue }
             let title = Self.words(story.title)
-            let searchable = " " + title.joined(separator: " ") + " | " +
-                Self.words(story.sourceDomain ?? "").joined(separator: " ") + " "
-            func contains(_ term: String) -> Bool { searchable.contains(" " + term + " ") }
+            let domain = Self.words(host)
+            let terms = Set(title)
+            let tokens = terms.union(domain)
+            func contains(_ term: String) -> Bool {
+                guard let phrase = phrases[term] else { return tokens.contains(term) }
+                guard let first = phrase.first, tokens.contains(first) else { return false }
+                return title.indices.contains { title[$0...].starts(with: phrase) }
+                    || domain.indices.contains { domain[$0...].starts(with: phrase) }
+            }
             guard !exclude.contains(where: contains) else { continue }
             let hits = include.filter(contains)
-            let terms = Set(title)
-            let votes = terms.reduce(0) { $0 + (weights[$1] ?? 0) }
+            let votes = weights.isEmpty ? 0 : terms.reduce(0) { $0 + (weights[$1] ?? 0) }
             let learned = learn ? terms.reduce(0) { $0 + (interests[$1] ?? 0) } : 0
             let quality = min(8, max(0, story.score ?? 0) / 50) + min(4, (story.descendants ?? 0) / 25)
             let relevance = hits.count * 12 + votes * 3 + min(6, learned)
@@ -259,5 +267,20 @@ struct PersonalFeed: Codable, Identifiable, Equatable {
             }
         }
         return results
+    }
+}
+
+/// Base layout on usable window space, including narrow iPad windows.
+enum ReadingLayout {
+    static func sidebar(width: CGFloat, height: CGFloat, accessibility: Bool) -> CGFloat? {
+        let minimum: CGFloat = accessibility ? 440 : 320
+        let reading: CGFloat = accessibility ? 560 : 380
+        guard height >= 420, width >= minimum + reading + 1 else { return nil }
+        return min(width - reading - 1, max(minimum, min(460, (width * 0.4).rounded())))
+    }
+
+    static func percent(offset: CGFloat, distance: CGFloat) -> Int? {
+        guard offset.isFinite, distance.isFinite, distance > 1 else { return nil }
+        return Int((max(0, min(1, offset / distance)) * 100).rounded())
     }
 }

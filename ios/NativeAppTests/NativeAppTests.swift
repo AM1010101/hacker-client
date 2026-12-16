@@ -91,6 +91,15 @@ final class FeedRefreshTests: XCTestCase {
         let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
         await store.refreshCandidates()
         XCTAssertEqual(store.candidates.map(\.id), [101])
+        let previousHistory = store.history
+        defer { store.history = previousHistory }
+        store.history = ReadingHistory()
+        let profile = PersonalFeed()
+        XCTAssertEqual(store.picks(for: profile, unread: false).map(\.id), [101])
+        store.history.hide(101)
+        XCTAssertTrue(store.picks(for: profile, unread: false).isEmpty)
+        store.history.unhide(101)
+        XCTAssertEqual(store.picks(for: profile, unread: false).map(\.id), [101])
         XCTAssertNil(store.curatorError)
         XCTAssertTrue(store.stories.isEmpty)
         XCTAssertEqual(FixtureURLProtocol.recordedRequests.filter { $0.url?.path == "/v0/item/101.json" }.count, 1)
@@ -733,6 +742,9 @@ final class ReadingHistoryTests: XCTestCase {
         XCTAssertTrue(restored.hidden.contains(2))
         XCTAssertEqual(restored.tags[1], "Swift")
         XCTAssertEqual(restored.visits[1]?.timeIntervalSince1970, 100)
+        restored.hide(3)
+        restored.unhide(2)
+        XCTAssertEqual(restored.hidden, [3])
         restored.restore()
         restored.mark(1, read: false)
         XCTAssertTrue(restored.hidden.isEmpty)
@@ -753,7 +765,40 @@ final class ReadingHistoryTests: XCTestCase {
     }
 }
 
+final class ReadingLayoutTests: XCTestCase {
+    func testSidebarAdaptsToAvailableSpace() {
+        XCTAssertNil(ReadingLayout.sidebar(width: 466, height: 678, accessibility: false))
+        XCTAssertNil(ReadingLayout.sidebar(width: 620, height: 900, accessibility: false))
+        XCTAssertNil(ReadingLayout.sidebar(width: 860, height: 375, accessibility: false))
+        XCTAssertNil(ReadingLayout.sidebar(width: 890, height: 626, accessibility: true))
+        XCTAssertEqual(ReadingLayout.sidebar(width: 890, height: 626, accessibility: false), 356)
+        XCTAssertEqual(ReadingLayout.sidebar(width: 768, height: 1024, accessibility: false), 320)
+        XCTAssertEqual(ReadingLayout.sidebar(width: 1366, height: 1024, accessibility: true), 460)
+    }
+
+    func testReadingProgressIgnoresInvalidLayoutsAndClampsBounce() {
+        XCTAssertNil(ReadingLayout.percent(offset: 0, distance: 0))
+        XCTAssertNil(ReadingLayout.percent(offset: .nan, distance: 100))
+        XCTAssertEqual(ReadingLayout.percent(offset: -24, distance: 500), 0)
+        XCTAssertEqual(ReadingLayout.percent(offset: 100, distance: 500), 20)
+        XCTAssertEqual(ReadingLayout.percent(offset: 530, distance: 500), 100)
+    }
+}
+
 final class PersonalFeedTests: XCTestCase {
+    func testPhrasesRespectBoundariesAndDomains() {
+        var feed = PersonalFeed()
+        feed.topics = "open source, swift team"
+        feed.discovery = 0
+        let rows = [
+            Story(id: 1, title: "Open sourcing a project"),
+            Story(id: 2, title: "Open source project"),
+            Story(id: 3, title: "Swift", url: URL(string: "https://team.org")),
+            Story(id: 4, title: "News", url: URL(string: "https://swift-team.org"))
+        ]
+        XCTAssertEqual(feed.rank(rows).map(\.id), [2, 4])
+    }
+
     func testInstructionsAndBoundaries() {
         let rules = PersonalFeed.rules("Show me Swift and AI. Avoid crypto and funding.")
         XCTAssertEqual(rules.0, "swift, ai")

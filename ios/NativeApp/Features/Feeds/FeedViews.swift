@@ -5,46 +5,95 @@ struct FeedRootView: View {
     @EnvironmentObject private var store: AppStore
 
     @AppStorage("native.unreadOnly") private var unreadOnly = false
-    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var expanded = false
     @State private var detail: Story?
     @State private var discussion = false
 
-    private var visible: [Story] {
-        store.stories.filter {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lastHidden: Int?
+
+    private func hide(_ id: Int) {
+        ClientStyle.tap()
+        withAnimation(reduceMotion ? nil : ClientStyle.motion) {
+            store.history.hide(id)
+            lastHidden = id
+        }
+    }
+
+    private func visible(_ stories: [Story]) -> [Story] {
+        stories.filter {
             !store.history.hidden.contains($0.id) && (!unreadOnly || store.history.read[$0.id] == nil)
         }
     }
 
     var body: some View {
-        if size == .regular {
-            NavigationSplitView {
-                feed.navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 520)
-            } detail: {
-                NavigationStack {
-                    if let story = detail {
-                        Group {
-                            if discussion { DiscussionView(story: story) }
-                            else { StoryOpeningView(story: story) }
-                        }
-                        .id(story.id)
-                        .safeAreaInset(edge: .bottom) {
-                            if story.webURL != nil {
-                                Picker("View", selection: $discussion) {
-                                    Text("Article").tag(false)
-                                    Text("Comments").tag(true)
-                                }
-                                .pickerStyle(.segmented).padding().background(.bar)
-                            }
-                        }
-                    } else {
-                        Label("Select a story to start reading", systemImage: "newspaper")
-                            .foregroundColor(.secondary)
-                    }
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let sidebar = ReadingLayout.sidebar(width: width, height: geometry.size.height,
+                                                accessibility: typeSize.isAccessibilitySize)
+            let split = sidebar != nil && !(expanded && detail != nil)
+            let covered = !split && detail != nil
+            // Keep both navigation stacks mounted during folding and window resizing.
+            ZStack(alignment: .leading) {
+                NavigationStack { feed }
+                    .frame(width: split ? sidebar : width)
+                    .opacity(covered ? 0 : 1)
+                    .allowsHitTesting(!covered)
+                    .accessibilityHidden(covered)
+                if split {
+                    Rectangle().fill(Color(uiColor: .separator)).frame(width: 1).padding(.leading, sidebar ?? 0)
+                }
+                if let story = detail {
+                    detailPane(story, supportsSplit: sidebar != nil)
+                        .padding(.leading, split ? (sidebar ?? 0) + 1 : 0)
+                } else if let sidebar {
+                    ClientNotice(symbol: "newspaper", title: "Choose a story", detail: "Select a headline or its comments to read alongside your feed.")
+                        .padding(.leading, sidebar + 1)
                 }
             }
-            .navigationSplitViewStyle(.balanced)
-        } else {
-            NavigationStack { feed }
+            .frame(width: width, height: geometry.size.height, alignment: .leading)
+        }
+        .onChange(of: store.feedScrollToTopRequest) { _ in
+            detail = nil
+            expanded = false
+        }
+    }
+
+    private func detailPane(_ story: Story, supportsSplit: Bool) -> some View {
+        NavigationStack {
+            Group {
+                if discussion { DiscussionView(story: story) }
+                else { StoryOpeningView(story: story) }
+            }
+            .id(story.id)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        detail = nil
+                        expanded = false
+                    } label: {
+                        Label("Back to feed", systemImage: supportsSplit ? "xmark" : "chevron.backward")
+                    }.keyboardShortcut(.escape, modifiers: [])
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack {
+                    if supportsSplit {
+                        Button { expanded.toggle() } label: {
+                            Image(systemName: "sidebar.leading").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel(expanded ? "Show feed" : "Hide feed")
+                        .keyboardShortcut("s", modifiers: [.command, .control])
+                    }
+                    if story.webURL != nil {
+                        Picker("View", selection: $discussion) {
+                            Text("Article").tag(false)
+                            Text("Comments").tag(true)
+                        }.pickerStyle(.segmented).frame(maxWidth: 400)
+                    }
+                }.padding(.horizontal, 10).frame(maxWidth: .infinity).background(.bar)
+            }
         }
     }
 
@@ -120,16 +169,17 @@ struct FeedRootView: View {
                             Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
                         }.accessibilityLabel("Tune recommendation")
                     }
-                    StoryRow(story: pick.story, rank: index + 1, openDetail: size == .regular ? selectDetail : nil)
+                    StoryRow(story: pick.story, rank: index + 1, openDetail: selectDetail)
                 }
                 .frame(maxWidth: 720).frame(maxWidth: .infinity)
+                .listRowBackground(rowBackground(pick.id))
                 .swipeActions(edge: .leading) {
-                    Button { store.toggleBookmark(pick.story) } label: {
+                    Button { ClientStyle.tap(); store.toggleBookmark(pick.story) } label: {
                         Label(store.bookmarkedIDs.contains(pick.id) ? "Unsave" : "Save", systemImage: "bookmark")
                     }.tint(.blue)
                 }
                 .swipeActions {
-                    Button { store.history.hide(pick.id) } label: {
+                    Button { hide(pick.id) } label: {
                         Label("Hide", systemImage: "eye.slash")
                     }.tint(.orange)
                 }
@@ -169,6 +219,26 @@ struct FeedRootView: View {
             if let selected { personalList(selected).id(selected.id) }
             else { standardFeed }
         }
+        .safeAreaInset(edge: .bottom) {
+            if let id = lastHidden, store.history.hidden.contains(id) {
+                HStack {
+                    Label("Story hidden", systemImage: "eye.slash")
+                    Spacer()
+                    Button("Undo") {
+                        withAnimation(reduceMotion ? nil : ClientStyle.motion) {
+                            store.history.unhide(id)
+                            lastHidden = nil
+                        }
+                    }.font(.headline).frame(minHeight: 44)
+                }
+                .padding(.horizontal).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(8)
+                .task(id: id) {
+                    try? await Task.sleep(nanoseconds: 7_000_000_000)
+                    if !Task.isCancelled && lastHidden == id { lastHidden = nil }
+                }
+            }
+        }
         .sheet(item: $editor) { draft in
             FeedEditor(draft: draft, existing: store.personalFeeds.contains { $0.id == draft.id }, save: save) {
                 store.personalFeeds.removeAll { $0.id == draft.id }
@@ -186,25 +256,27 @@ struct FeedRootView: View {
     }
 
     private var standardFeed: some View {
-        let rows = visible
+        let stories = store.stories
+        let rows = visible(stories)
+        let visibleIDs = Set(rows.map(\.id))
         return Group {
             ScrollViewReader { scrollProxy in
                 List {
                     if let error = store.errorMessage {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(error).foregroundColor(.red)
+                            ClientNotice(symbol: "wifi.exclamationmark", title: "Couldn’t update this feed", detail: error)
                             Button("Retry") { Task { await store.loadFeed(refresh: true) } }
                         }
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, story in
-                        StoryRow(story: story, rank: index + 1, openDetail: size == .regular ? selectDetail : nil)
+                        StoryRow(story: story, rank: index + 1, openDetail: selectDetail)
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                Button { store.toggleBookmark(story) } label: {
+                                Button { ClientStyle.tap(); store.toggleBookmark(story) } label: {
                                     Label(store.bookmarkedIDs.contains(story.id) ? "Unsave" : "Save", systemImage: "bookmark")
                                 }.tint(.blue)
                             }
                             .swipeActions(edge: .trailing) {
-                                Button { store.history.hide(story.id) } label: {
+                                Button { hide(story.id) } label: {
                                     Label("Hide", systemImage: "eye.slash")
                                 }.tint(.orange)
                                 let read = store.history.read[story.id] != nil
@@ -212,6 +284,7 @@ struct FeedRootView: View {
                                     Label(read ? "Unread" : "Read", systemImage: read ? "circle" : "checkmark.circle")
                                 }.tint(.indigo)
                             }
+                            .listRowBackground(rowBackground(story.id))
                             .id(story.id)
                             .background(GeometryReader { geometry in
                                 Color.clear.preference(key: VisibleStoryOffsets.self, value: [story.id: geometry.frame(in: .named("feedList")).minY])
@@ -222,17 +295,17 @@ struct FeedRootView: View {
                                 }
                             }
                     }
-                    if rows.isEmpty && !store.stories.isEmpty {
+                    if rows.isEmpty && !stories.isEmpty {
                         Text("No stories match your feed filters.").foregroundColor(.secondary)
                         if unreadOnly { Button("Include read stories") { unreadOnly = false } }
                         if !store.history.hidden.isEmpty {
                             Button("Restore hidden stories") { store.history.restore() }
                         }
                     }
-                    if store.isLoading && store.stories.isEmpty {
-                        ProgressView().frame(maxWidth: .infinity)
+                    if store.isLoading && stories.isEmpty {
+                        LoadingStories()
                     }
-                    if store.isLoading && !store.stories.isEmpty {
+                    if store.isLoading && !stories.isEmpty {
                         ProgressView().frame(maxWidth: .infinity)
                             .listRowSeparator(.hidden)
                     }
@@ -240,7 +313,7 @@ struct FeedRootView: View {
                         Button("Load more stories") { Task { await store.loadFeed(refresh: false) } }
                             .frame(maxWidth: .infinity)
                     }
-                    if !store.isLoading && store.stories.isEmpty && store.errorMessage == nil && !store.hasMoreContent {
+                    if !store.isLoading && stories.isEmpty && store.errorMessage == nil && !store.hasMoreContent {
                         Text("No stories are available.")
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity)
@@ -248,8 +321,7 @@ struct FeedRootView: View {
                 }
                 .coordinateSpace(name: "feedList")
                 .onPreferenceChange(VisibleStoryOffsets.self) { offsets in
-                    let visibleIDs = Set(rows.map(\.id))
-                    if let first = offsets.filter({ visibleIDs.contains($0.key) && $0.value >= 0 }).min(by: { $0.value < $1.value }) {
+                    if let first = offsets.lazy.filter({ visibleIDs.contains($0.key) && $0.value >= 0 }).min(by: { $0.value < $1.value }) {
                         store.setScrollAnchor(first.key, for: store.selectedFeed)
                     }
                 }
@@ -262,7 +334,7 @@ struct FeedRootView: View {
                 }
                 .onChange(of: store.feedScrollToTopRequest) { _ in
                     guard let firstStory = rows.first else { return }
-                    withAnimation { scrollProxy.scrollTo(firstStory.id, anchor: .top) }
+                    withAnimation(reduceMotion ? nil : ClientStyle.motion) { scrollProxy.scrollTo(firstStory.id, anchor: .top) }
                 }
                 .listStyle(.plain)
                 .navigationTitle("Hacker Client")
@@ -278,7 +350,7 @@ struct FeedRootView: View {
                             ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
                                 Button(feed.title) {
                                     if store.selectedFeed == feed, let first = rows.first {
-                                        withAnimation { scrollProxy.scrollTo(first.id, anchor: .top) }
+                                        withAnimation(reduceMotion ? nil : ClientStyle.motion) { scrollProxy.scrollTo(first.id, anchor: .top) }
                                     } else {
                                         Task { await store.select(feed) }
                                     }
@@ -308,6 +380,10 @@ struct FeedRootView: View {
         }
     }
 
+    private func rowBackground(_ id: Int) -> Color {
+        detail?.id == id ? Color.accentColor.opacity(0.12) : Color(uiColor: .systemBackground)
+    }
+
     private func selectDetail(_ story: Story, _ comments: Bool) {
         detail = story
         discussion = comments || story.webURL == nil
@@ -326,6 +402,7 @@ struct StoryRow: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var account: AccountStore
     let story: Story
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rank: Int
     var openDetail: ((Story, Bool) -> Void)? = nil
     @State private var voteError: String?
@@ -370,12 +447,12 @@ struct StoryRow: View {
                 Button {
                     guard account.isSignedIn else { showAccount = true; return }
                     Task {
-                        do { _ = try await account.toggleVote(itemID: currentStory.id) }
+                        do { _ = try await account.toggleVote(itemID: currentStory.id); ClientStyle.tap() }
                         catch { voteError = error.localizedDescription }
                     }
                 } label: {
                     Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? Color(red: 0.65, green: 0.27, blue: 0.0) : .primary)
+                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? Color.accentColor : .primary)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -403,9 +480,11 @@ struct StoryRow: View {
                     }
                     .navigationViewStyle(.stack)
                 }
-                Button { store.toggleBookmark(currentStory) } label: {
+                Button { ClientStyle.tap(); store.toggleBookmark(currentStory) } label: {
                     Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
-                        .foregroundColor(.primary)
+                        .foregroundColor(store.bookmarkedIDs.contains(currentStory.id) ? .accentColor : .primary)
+                        .scaleEffect(store.bookmarkedIDs.contains(currentStory.id) ? 1.12 : 1)
+                        .animation(reduceMotion ? nil : ClientStyle.motion, value: store.bookmarkedIDs.contains(currentStory.id))
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }

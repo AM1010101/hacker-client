@@ -1,50 +1,159 @@
 import SwiftUI
 
+enum ClientStyle {
+    static let ember = Color(red: 0.66, green: 0.23, blue: 0.04)
+    static let apricot = Color(red: 1, green: 0.65, blue: 0.38)
+    static let rails: [Color] = [.orange, .teal, .indigo, .pink, .mint]
+    static let motion: Animation = .easeInOut(duration: 0.2)
+
+    @MainActor static func tap() {
+        guard UserDefaults.standard.object(forKey: "native.haptics") as? Bool ?? true else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+}
+
+struct ReadingOptions: DynamicProperty {
+    @AppStorage("reader.paper") var paper = "Automatic"
+    @AppStorage("reader.font") var font = "System"
+    @AppStorage("reader.size") var size = 18
+    @AppStorage("reader.spacing") var spacing = 155
+    @AppStorage("reader.width") var width = 680
+    @AppStorage("reader.resume") var resume = true
+
+    func palette(dark: Bool) -> (background: String, ink: String, link: String) {
+        switch paper {
+        case "Sepia": return ("#FAEED8", "#372C20", "#943200")
+        case "Midnight": return ("#141E31", "#E3EBFA", "#FFAC73")
+        case "Black": return ("#000000", "#EEEEEE", "#FFAC73")
+        default: return dark ? ("#18181A", "#F4F4F5", "#FFAC73") : ("#FFFFFF", "#202126", "#A53700")
+        }
+    }
+
+    var family: String {
+        switch font {
+        case "Serif": return "Georgia, serif"
+        case "Rounded": return "ui-rounded, -apple-system, sans-serif"
+        default: return "-apple-system, sans-serif"
+        }
+    }
+}
+
+struct ReadingSettings: View {
+    private var options = ReadingOptions()
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let colors = options.palette(dark: scheme == .dark)
+        Form {
+            Section {
+                Text("A quiet moment to read.\nFollow an idea wherever it leads.")
+                    .font(.system(size: CGFloat(options.size), design: options.font == "Serif" ? .serif : options.font == "Rounded" ? .rounded : .default))
+                    .lineSpacing(CGFloat(options.spacing - 120) / 5)
+                    .foregroundColor(Color(hexRGB: colors.ink))
+                    .padding(.vertical, 14)
+            }.listRowBackground(Color(hexRGB: colors.background))
+            Section("Page") {
+                Picker("Paper", selection: options.$paper) {
+                    ForEach(["Automatic", "Sepia", "Midnight", "Black"], id: \.self) { Text($0).tag($0) }
+                }
+                Picker("Typeface", selection: options.$font) {
+                    ForEach(["System", "Serif", "Rounded"], id: \.self) { Text($0).tag($0) }
+                }
+                Stepper("Size · \(options.size) pt", value: options.$size, in: 14...32)
+                Stepper("Line height · \(options.spacing)%", value: options.$spacing, in: 125...200, step: 5)
+                Picker("Maximum width", selection: options.$width) {
+                    Text("Narrow").tag(540)
+                    Text("Standard").tag(680)
+                    Text("Wide").tag(860)
+                }
+            }
+            Toggle("Resume where I left off", isOn: options.$resume)
+            Button("Reset typography and paper") {
+                options.paper = "Automatic"
+                options.font = "System"
+                options.size = 18
+                options.spacing = 155
+                options.width = 680
+            }
+        }.navigationTitle("Reader").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private extension Color {
+    init(hexRGB: String) {
+        let n = Int(hexRGB.dropFirst(), radix: 16) ?? 0
+        self.init(red: Double(n >> 16) / 255, green: Double(n >> 8 & 255) / 255, blue: Double(n & 255) / 255)
+    }
+}
+
 struct SettingsView: View {
     @AppStorage("native.appearance") private var appearance = "System"
     @AppStorage("native.storyOpening") private var storyOpening = "Reader"
     @AppStorage("native.didTour") private var didTour = false
+    @AppStorage("native.haptics") private var haptics = true
     @EnvironmentObject private var store: AppStore
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             Form {
-                Section("Getting started") {
-                    Button("Replay the welcome tour") { didTour = false }
+                Section("Reading") {
+                    NavigationLink { ReadingSettings() } label: { Label("Reader preferences", systemImage: "textformat.size") }
+                    Picker(selection: $storyOpening) {
+                        Text("Reader").tag("Reader")
+                        Text("Original site").tag("Original site")
+                    } label: { Label("Open stories in", systemImage: "safari") }
                 }
-                Section("Appearance") {
-                    Picker("Theme", selection: $appearance) {
-                        Text("System").font(.body).tag("System")
-                        Text("Light").font(.body).tag("Light")
-                        Text("Dark").font(.body).tag("Dark")
-                    }
-                    .font(.body)
+                Section("Look and feel") {
+                    Picker(selection: $appearance) {
+                        ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) }
+                    } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
+                    Toggle(isOn: $haptics) { Label("Haptic feedback", systemImage: "waveform") }
                 }
-                Section("Open stories") {
-                    Picker("Story destination", selection: $storyOpening) {
-                        Text("Reader").font(.body).tag("Reader")
-                        Text("Original site").font(.body).tag("Original site")
-                    }
-                    .font(.body)
+                Section("Your Hacker Client") {
+                    NavigationLink {
+                        Form {
+                            Section("Tabs") {
+                                Toggle("Saved", isOn: Binding(get: { store.showSavedTab }, set: store.setSavedTabVisible))
+                                Toggle("Offline", isOn: Binding(get: { store.showOfflineTab }, set: store.setOfflineTabVisible))
+                            }
+                            Section("Feeds") {
+                                ForEach(FeedKind.allCases.filter { $0 != .top }) { feed in
+                                    Toggle(feed.title, isOn: Binding(get: { store.visibleFeeds.contains(feed) },
+                                        set: { store.setFeed(feed, visible: $0) }))
+                                }
+                            }
+                        }.navigationTitle("Feeds and tabs")
+                    } label: { Label("Feeds and tabs", systemImage: "slider.horizontal.3") }
+                    NavigationLink { AccountView() } label: { Label("Hacker News account", systemImage: "person.crop.circle") }
+                    Button { didTour = false } label: { Label("Replay welcome tour", systemImage: "play.circle") }
                 }
-                Section("Account") {
-                    NavigationLink("Hacker News account") { AccountView() }
-                }
-                Section("Feed") {
-                    ForEach(FeedKind.allCases.filter { $0 != .top }) { feed in
-                        Toggle(feed.title, isOn: Binding(
-                            get: { store.visibleFeeds.contains(feed) },
-                            set: { store.setFeed(feed, visible: $0) }
-                        ))
-                    }
-                    Text("Top is always available. Pull down on a feed to refresh current stories and reply counts.")
-                        .font(.footnote).foregroundColor(.secondary)
-                    Toggle("Saved tab", isOn: Binding(get: { store.showSavedTab }, set: store.setSavedTabVisible))
-                    Toggle("Offline tab", isOn: Binding(get: { store.showOfflineTab }, set: store.setOfflineTabVisible))
-                }
-            }
-            .navigationTitle("Settings")
+            }.navigationTitle("Settings")
         }
-        .navigationViewStyle(.stack)
+    }
+}
+
+struct ClientNotice: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+            Text(title).font(.headline)
+            Text(detail).font(.subheadline).foregroundColor(.secondary)
+        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 24)
+    }
+}
+
+struct LoadingStories: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(0..<3) { _ in
+                Text("A new story from Hacker News").font(.headline)
+                Text("Points and comments").font(.caption)
+                Divider()
+            }
+        }.redacted(reason: .placeholder).accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading stories")
     }
 }

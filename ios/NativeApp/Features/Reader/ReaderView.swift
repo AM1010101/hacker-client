@@ -4,17 +4,49 @@ import UIKit
 
 private enum ArticleSessionCache {
     struct Entry { let title: String; let byline: String; let html: String; let plainText: String }
-    static var entries: [URL: Entry] = [:]
+    private final class Box {
+        let entry: Entry
+        init(_ entry: Entry) { self.entry = entry }
+    }
+
+    private static let entries: NSCache<NSURL, Box> = {
+        let cache = NSCache<NSURL, Box>()
+        cache.countLimit = 50
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    static func lookup(_ url: URL) -> Entry? { entries.object(forKey: url as NSURL)?.entry }
 
     static func save(_ entry: Entry, for url: URL) {
-        entries[url] = entry
-        if entries.count > 50, let oldestKey = entries.keys.first(where: { $0 != url }) { entries.removeValue(forKey: oldestKey) }
+        let bytes = entry.html.utf8.count + entry.plainText.utf8.count
+        entries.setObject(Box(entry), forKey: url as NSURL, cost: bytes)
     }
 }
 
 struct ReaderView: View {
     let story: Story
     let offlineHTMLURL: URL?
+    @State private var preferences = false
+    @State private var focus = false
+    @State private var progress = ArticleProgress()
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
+    private var options = ReadingOptions()
+
+    private var css: String {
+        let palette = options.palette(dark: scheme == .dark)
+        let size = Double(bodySize) * Double(options.size) / 17
+        return """
+        html,body {background:\(palette.background)!important;color:\(palette.ink)!important}
+        body {font-family:\(options.family)!important;font-size:\(size)px!important;
+        line-height:\(Double(options.spacing)/100)!important;max-width:\(options.width)px!important;
+        margin:auto!important;padding:20px!important;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+        body p,body li,body div,body blockquote {font-family:inherit!important;color:inherit!important;line-height:inherit!important}
+        body a {color:\(palette.link)!important} img,video {max-width:100%;height:auto}
+        pre {white-space:pre-wrap;overflow-wrap:anywhere} table {display:block;overflow:auto}
+        """
+    }
     @State private var articleHTML: String?
     @State private var articlePlainText: String?
     @State private var extractedTitle: String?
@@ -26,7 +58,7 @@ struct ReaderView: View {
     init(story: Story, offlineHTMLURL: URL? = nil, offlineTitle: String? = nil, offlineByline: String? = nil, offlinePlainText: String? = nil) {
         self.story = story
         self.offlineHTMLURL = offlineHTMLURL
-        let cached = offlineHTMLURL == nil ? story.webURL.flatMap { ArticleSessionCache.entries[$0] } : nil
+        let cached = offlineHTMLURL == nil ? story.webURL.flatMap { ArticleSessionCache.lookup($0) } : nil
         _articleHTML = State(initialValue: cached?.html)
         _articlePlainText = State(initialValue: offlinePlainText ?? cached?.plainText)
         _extractedTitle = State(initialValue: offlineTitle ?? cached?.title)
@@ -37,7 +69,7 @@ struct ReaderView: View {
     var body: some View {
         Group {
             if let url = story.webURL {
-                ReaderWebView(url: url, offlineHTMLURL: offlineHTMLURL, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, extractedByline: $extractedByline, isLoading: $isLoading, extractionFailed: $extractionFailed)
+                ReaderWebView(storyID: story.id, css: css, resume: options.resume, progress: progress, url: url, offlineHTMLURL: offlineHTMLURL, articleHTML: $articleHTML, articlePlainText: $articlePlainText, extractedTitle: $extractedTitle, extractedByline: $extractedByline, isLoading: $isLoading, extractionFailed: $extractionFailed)
                     .overlay(alignment: .top) {
                         if extractionFailed {
                             HStack {
@@ -58,6 +90,21 @@ struct ReaderView: View {
                 Text("This story has no article link.")
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if focus {
+                Button("Exit focus") { focus = false }.buttonStyle(.bordered).padding(6).background(.bar, in: Capsule())
+            } else if !isLoading && !extractionFailed {
+                ReadingMeter(progress: progress, text: articlePlainText)
+            }
+        }
+        .toolbar(focus ? .hidden : .visible, for: .navigationBar)
+        .sheet(isPresented: $preferences) {
+            NavigationStack {
+                ReadingSettings().toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { preferences = false } }
+                }
+            }
+        }
         .navigationTitle(extractedTitle ?? story.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -65,24 +112,56 @@ struct ReaderView: View {
                 if let text = articlePlainText, !text.isEmpty {
                     InsightButton(storyID: story.id, source: text, discussion: false)
                 }
-                Button {
-                    let parts = [extractedTitle ?? story.title, articlePlainText].compactMap { $0 }.filter { !$0.isEmpty }
-                    UIPasteboard.general.string = parts.joined(separator: "\n\n")
-                } label: { Image(systemName: "doc.on.doc") }
-                .accessibilityLabel("Copy article text")
-                if let url = story.webURL {
-                    ShareButton(items: [url])
-                    if offlineHTMLURL == nil {
-                        Button { openURL(url) } label: { Image(systemName: "safari") }
-                            .accessibilityLabel("Open original article")
+                Menu {
+                    Button { preferences = true } label: { Label("Reading settings", systemImage: "textformat.size") }
+                    Button { focus.toggle() } label: { Label("Focus mode", systemImage: "rectangle.expand.vertical") }
+                    Button {
+                        let parts = [extractedTitle ?? story.title, articlePlainText].compactMap { $0 }.filter { !$0.isEmpty }
+                        UIPasteboard.general.string = parts.joined(separator: "\n\n")
+                        ClientStyle.tap()
+                    } label: { Label("Copy article text", systemImage: "doc.on.doc") }
+                    if let url = story.webURL, offlineHTMLURL == nil {
+                        Button { openURL(url) } label: { Label("Open original", systemImage: "safari") }
                     }
-                }
+                } label: { Label("Reader options", systemImage: "ellipsis.circle") }
+                if let url = story.webURL { ShareButton(items: [url]) }
             }
         }
     }
 }
 
+private final class ArticleProgress: ObservableObject {
+    @Published var percent = 0
+}
+
+private struct ReadingMeter: View {
+    @ObservedObject var progress: ArticleProgress
+    let text: String?
+    @State private var minutes = 0
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ProgressView(value: Double(progress.percent), total: 100).accessibilityHidden(true)
+            HStack {
+                if minutes > 0 { Text("\(minutes) min read") }
+                Spacer()
+                Text("\(progress.percent)% read").monospacedDigit()
+            }.font(.caption).padding(.horizontal).padding(.bottom, 5)
+        }.background(.bar)
+        .task(id: text) {
+            let source = text ?? ""
+            minutes = await Task.detached(priority: .utility) {
+                (source.split(whereSeparator: { $0.isWhitespace }).count + 219) / 220
+            }.value
+        }
+    }
+}
+
 private struct ReaderWebView: UIViewRepresentable {
+    let storyID: Int
+    let css: String
+    let resume: Bool
+    let progress: ArticleProgress
     let url: URL
     let offlineHTMLURL: URL?
     @Binding var articleHTML: String?
@@ -92,12 +171,14 @@ private struct ReaderWebView: UIViewRepresentable {
     @Binding var isLoading: Bool
     @Binding var extractionFailed: Bool
 
+    private static let readability = Bundle.main.url(forResource: "Readability", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeUIView(context: Context) -> WKWebView {
         let contentController = WKUserContentController()
-        if let scriptURL = Bundle.main.url(forResource: "Readability", withExtension: "js"),
-           let source = try? String(contentsOf: scriptURL, encoding: .utf8) {
+        if offlineHTMLURL == nil, articleHTML == nil, let source = Self.readability {
             contentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         let configuration = WKWebViewConfiguration()
@@ -118,7 +199,11 @@ private struct ReaderWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.parent.resume && !resume {
+            context.coordinator.cancelSave()
+        }
         context.coordinator.parent = self
+        context.coordinator.applyStyle(webView)
         if let html = articleHTML, context.coordinator.lastHTML != html {
             context.coordinator.lastHTML = html
             context.coordinator.renderingExtractedArticle = true
@@ -126,7 +211,89 @@ private struct ReaderWebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.stop()
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+    }
+
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
+        private var ready = false
+        private var appliedCSS = ""
+        private var observation: NSKeyValueObservation?
+        private var lastPosition: Int?
+        private var pendingSave: DispatchWorkItem?
+        private var positionKey: String { "reader.position.\(parent.storyID)" }
+
+        func cancelSave() {
+            lastPosition = nil
+            pendingSave?.cancel()
+        }
+
+        func stop() {
+            observation?.invalidate()
+            pendingSave?.cancel()
+            if parent.resume, let lastPosition { UserDefaults.standard.set(lastPosition, forKey: positionKey) }
+            ready = false
+        }
+
+        func applyStyle(_ webView: WKWebView) {
+            guard ready, parent.css != appliedCSS else { return }
+            appliedCSS = parent.css
+            let first = observation == nil
+            let position = first ? (parent.resume ? UserDefaults.standard.integer(forKey: positionKey) : 0) : parent.progress.percent
+            let script = """
+                let style = document.getElementById('hc-reader-style');
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'hc-reader-style';
+                    document.head.appendChild(style);
+                }
+                style.textContent = css;
+                const height = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+                window.scrollTo(0, height * position / 100);
+                if (!window.hcTracksWidth) {
+                    window.hcTracksWidth = true;
+                    let width = innerWidth;
+                    let ratio = position / 100;
+                    const range = () => Math.max(0, document.documentElement.scrollHeight - innerHeight);
+                    window.addEventListener('scroll', () => {
+                        if (width === innerWidth && range() > 0) ratio = scrollY / range();
+                    }, { passive: true });
+                    window.addEventListener('resize', () => {
+                        if (width === innerWidth) return;
+                        width = innerWidth;
+                        window.scrollTo(0, range() * ratio);
+                    });
+                }
+                """
+            webView.callAsyncJavaScript(script, arguments: ["css": appliedCSS, "position": position],
+                                        in: nil, in: .defaultClient) { [weak self, weak webView] _ in
+                guard let self, self.ready, let webView else { return }
+                self.observe(webView.scrollView)
+            }
+        }
+
+        private func observe(_ scroll: UIScrollView) {
+            observation = scroll.observe(\.contentOffset, options: [.initial, .new]) { [weak self] view, _ in
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, self.ready, let view else { return }
+                    let inset = view.adjustedContentInset
+                    let distance = view.contentSize.height - view.bounds.height + inset.top + inset.bottom
+                    guard let percent = ReadingLayout.percent(offset: view.contentOffset.y + inset.top, distance: distance) else { return }
+                    guard self.parent.progress.percent != percent else { return }
+                    self.parent.progress.percent = percent
+                    guard self.parent.resume else { return }
+                    self.lastPosition = percent
+                    self.pendingSave?.cancel()
+                    let key = self.positionKey
+                    let save = DispatchWorkItem { UserDefaults.standard.set(percent, forKey: key) }
+                    self.pendingSave = save
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: save)
+                }
+            }
+        }
+
         var parent: ReaderWebView
         var lastHTML: String?
         var renderingExtractedArticle = false
@@ -135,6 +302,8 @@ private struct ReaderWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             if renderingExtractedArticle {
                 renderingExtractedArticle = false
+                ready = true
+                applyStyle(webView)
                 parent.isLoading = false
                 return
             }

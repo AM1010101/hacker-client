@@ -35,13 +35,14 @@ struct NativeRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("native.didTour") private var didTour = false
     @ObservedObject private var feedRequest = FeedRequest.shared
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var selectedTab: NativeTab = .feeds
 
     private var accentColor: Color {
         if appearance == "Dark" || (appearance == "System" && colorScheme == .dark) {
-            return Color(red: 0.48, green: 0.74, blue: 1.0)
+            return ClientStyle.apricot
         }
-        return Color(red: 0.0, green: 0.25, blue: 0.5)
+        return ClientStyle.ember
     }
 
     private var visibleTabs: [NativeTab] {
@@ -90,10 +91,12 @@ struct NativeRootView: View {
                         if tab == .feeds { store.requestFeedScrollToTop() }
                     } else {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        ClientStyle.tap()
                         selectedTab = tab
                     }
                 } label: {
-                    VStack(spacing: 4) {
+                    let layout = verticalSize == .compact ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 4))
+                    layout {
                         Image(systemName: tab.symbol)
                             .font(.system(size: 21, weight: .regular))
                         Text(tab.title)
@@ -103,7 +106,7 @@ struct NativeRootView: View {
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .multilineTextAlignment(.center)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .frame(maxWidth: .infinity, minHeight: verticalSize == .compact ? 44 : 48)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -114,8 +117,10 @@ struct NativeRootView: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .padding(.top, verticalSize == .compact ? 0 : 6)
+        .padding(.bottom, verticalSize == .compact ? 0 : 4)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Divider() }
     }

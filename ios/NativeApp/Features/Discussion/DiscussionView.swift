@@ -35,7 +35,12 @@ struct DiscussionView: View {
         CommentSort(rawValue: sortRawValue) ?? .hackerNews
     }
 
+    @State private var query = ""
     private var orderedComments: [Comment] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let comments = term.isEmpty ? self.comments : self.comments.filter {
+            $0.by?.localizedStandardContains(term) == true || $0.text?.localizedStandardContains(term) == true
+        }
         switch sort {
         case .hackerNews: return comments
         case .newest: return comments.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
@@ -47,6 +52,7 @@ struct DiscussionView: View {
     @State private var currentThread: Int?
     @State private var recordedVisit = false
 
+    @State private var excerpt = ""
     private var sample: String {
         comments.lazy.filter { $0.isVisible && $0.id > 0 }.compactMap(\.text).prefix(20)
             .map { String($0.prefix(400)).replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression) }
@@ -61,9 +67,11 @@ struct DiscussionView: View {
     }
 
     var body: some View {
+        let threads = orderedComments
         ScrollViewReader { proxy in
-            threadList.safeAreaInset(edge: .bottom) { threadControls(proxy) }
+            threadList(threads).safeAreaInset(edge: .bottom) { threadControls(proxy, threads: threads) }
         }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Top-level comments or authors")
         .navigationTitle("Discussion")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -79,6 +87,7 @@ struct DiscussionView: View {
         }
         .refreshable { await refresh() }
         .task { await refresh() }
+        .onChange(of: comments) { _ in excerpt = sample }
         .onChange(of: offline.comments(for: story.id)) { latestComments in
             if isOffline { comments = latestComments }
         }
@@ -102,7 +111,7 @@ struct DiscussionView: View {
         } message: { Text(voteError ?? "Please try again.") }
     }
 
-    private var threadList: some View {
+    private func threadList(_ threads: [Comment]) -> some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
@@ -115,7 +124,7 @@ struct DiscussionView: View {
                             Button {
                                 guard account.isSignedIn else { showAccount = true; return }
                                 Task {
-                                    do { _ = try await account.toggleVote(itemID: currentStory.id) }
+                                    do { _ = try await account.toggleVote(itemID: currentStory.id); ClientStyle.tap() }
                                     catch { voteError = error.localizedDescription }
                                 }
                             } label: {
@@ -130,7 +139,7 @@ struct DiscussionView: View {
                         Spacer()
                         Label("\(currentStory.descendants ?? comments.count)", systemImage: "text.bubble")
                         if !isOffline {
-                            Button { store.toggleBookmark(currentStory) } label: {
+                            Button { ClientStyle.tap(); store.toggleBookmark(currentStory) } label: {
                                 Image(systemName: !store.bookmarkedIDs.contains(currentStory.id) ? "bookmark" : "bookmark.fill")
                             }
                             .buttonStyle(.plain)
@@ -159,11 +168,15 @@ struct DiscussionView: View {
                             .buttonStyle(.bordered)
                     }
                 }
-                ForEach(orderedComments) { comment in
+                if !query.isEmpty && threads.isEmpty && !comments.isEmpty {
+                    ClientNotice(symbol: "magnifyingglass", title: "No matching threads", detail: "Search the text or author of a top-level comment.")
+                }
+                ForEach(threads) { comment in
                     CommentBranch(
                         comment: comment,
                         storyID: currentStory.id,
                         sort: sort,
+                        author: currentStory.by,
                         depth: 0,
                         baseline: baseline,
                         isOffline: isOffline,
@@ -178,7 +191,7 @@ struct DiscussionView: View {
                         .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
-                    Text("No comments yet.").foregroundColor(.secondary)
+                    ClientNotice(symbol: "bubble.left.and.bubble.right", title: "No comments yet", detail: isOffline ? "There are no comments in this snapshot." : "Be the first to join the conversation.")
                 }
             } header: {
                 HStack {
@@ -197,16 +210,15 @@ struct DiscussionView: View {
         }
         .coordinateSpace(name: "threads")
         .onPreferenceChange(ThreadFrames.self) { frames in
-            currentThread = frames.filter { $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }?.key
+            let next = frames.lazy.filter { $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }?.key
+            if currentThread != next { currentThread = next }
         }
         .listStyle(.insetGrouped)
     }
 
     @ViewBuilder
-    private func threadControls(_ proxy: ScrollViewProxy) -> some View {
+    private func threadControls(_ proxy: ScrollViewProxy, threads: [Comment]) -> some View {
         if !comments.isEmpty {
-            let excerpt = sample
-            let threads = orderedComments
             let index = threads.firstIndex { $0.id == currentThread } ?? -1
             let fresh = threads.filter { $0.isNew(since: baseline) }
             HStack {
@@ -216,7 +228,7 @@ struct DiscussionView: View {
                 .disabled(index <= 0).accessibilityLabel("Previous thread")
                 Spacer()
                 if fresh.isEmpty {
-                    Text("Threads").font(.subheadline)
+                    Text(index >= 0 ? "\(index + 1) of \(threads.count)" : "Threads").font(.subheadline).monospacedDigit()
                 } else {
                     Button("\(fresh.count) new") {
                         if let next = threads.dropFirst(index + 1).first(where: { $0.isNew(since: baseline) }) ?? fresh.first {
@@ -269,6 +281,8 @@ private struct CommentBranch: View {
     let comment: Comment
     let storyID: Int
     let sort: CommentSort
+    let author: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let depth: Int
     let baseline: Date?
     let isOffline: Bool
@@ -289,6 +303,11 @@ private struct CommentBranch: View {
     @State private var voteError: String?
     private let client = HackerNewsClient()
 
+    private func toggleCollapse() {
+        ClientStyle.tap()
+        withAnimation(reduceMotion ? nil : ClientStyle.motion) { isCollapsed.toggle() }
+    }
+
     private var orderedChildren: [Comment] {
         let children = self.children + pendingReplies
         switch sort {
@@ -302,7 +321,7 @@ private struct CommentBranch: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { isCollapsed.toggle() }
+                    toggleCollapse()
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
@@ -311,6 +330,15 @@ private struct CommentBranch: View {
                             Text("New").font(.caption.bold()).padding(4).background(Color.orange.opacity(0.2), in: Capsule())
                         }
                         Text(comment.by ?? "[deleted]").font(.subheadline.weight(.semibold))
+                        if let name = comment.by, !name.isEmpty {
+                            if name == account.username {
+                                Text("You").font(.caption.bold()).foregroundStyle(.tint)
+                            }
+                            if name == author {
+                                Text("OP").font(.caption.bold()).accessibilityLabel("Story author")
+                                    .padding(4).background(Color.teal.opacity(0.18), in: Capsule())
+                            }
+                        }
                         if let time = comment.time {
                             Text(Date(timeIntervalSince1970: TimeInterval(time)), style: .relative)
                                 .font(.caption).foregroundColor(.secondary)
@@ -335,7 +363,7 @@ private struct CommentBranch: View {
                         Button {
                             guard account.isSignedIn else { showAccount = true; return }
                             Task {
-                                do { _ = try await account.toggleVote(itemID: comment.id) }
+                                do { _ = try await account.toggleVote(itemID: comment.id); ClientStyle.tap() }
                                 catch { voteError = error.localizedDescription }
                             }
                         } label: {
@@ -386,6 +414,7 @@ private struct CommentBranch: View {
                             comment: child,
                             storyID: storyID,
                             sort: sort,
+                            author: author,
                             depth: depth + 1,
                             baseline: baseline,
                             isOffline: isOffline,
@@ -394,11 +423,18 @@ private struct CommentBranch: View {
                             .padding(.leading, depth < 5 ? 12 : 0)
                             .overlay(alignment: .leading) {
                                 if depth < 5 {
-                                    Capsule().fill(Color.orange.opacity(0.35)).frame(width: 2)
+                                    Capsule().fill(ClientStyle.rails[depth % ClientStyle.rails.count].opacity(0.65)).frame(width: 2)
                                 }
                             }
                     }
                 }
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            if depth == 0 {
+                Button { toggleCollapse() } label: {
+                    Label(isCollapsed ? "Expand" : "Collapse", systemImage: isCollapsed ? "plus" : "minus")
+                }.tint(.indigo)
             }
         }
         .sheet(isPresented: $showReply) {

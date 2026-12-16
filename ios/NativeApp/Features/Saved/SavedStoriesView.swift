@@ -19,9 +19,9 @@ struct SavedStoriesView: View {
             let matches = stories
             List {
                 if store.bookmarkedIDs.isEmpty {
-                    Text("Stories you save will appear here.").foregroundColor(.primary)
+                    ClientNotice(symbol: "bookmark", title: "Your reading list", detail: "Swipe right on a story in Feeds to save it here.")
                 } else if matches.isEmpty {
-                    Text("No matching saved stories.").foregroundColor(.secondary)
+                    ClientNotice(symbol: "magnifyingglass", title: "No matches", detail: "Try a different title, domain, author or tag.")
                     Button("Clear filter") { filter = "" }
                 }
                 ForEach(Array(matches.enumerated()), id: \.element.id) { index, story in

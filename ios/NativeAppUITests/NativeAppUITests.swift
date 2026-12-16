@@ -55,8 +55,7 @@ final class NativeAppAccessibilityUITests: XCTestCase {
     }
 
     @MainActor
-    func testTabletLandscapeNavigation() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+    func testLandscapeNavigationOnPhoneAndTablet() throws {
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
         app.launch()

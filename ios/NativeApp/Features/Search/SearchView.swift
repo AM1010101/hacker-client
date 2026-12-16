@@ -50,7 +50,7 @@ struct SearchView: View {
                         }
                 }
                 if let errorMessage {
-                    Text(errorMessage).foregroundColor(.red)
+                    ClientNotice(symbol: "wifi.exclamationmark", title: "Couldn’t load results", detail: errorMessage)
                     Button("Retry") {
                         Task { await search(nextPage: hasMore, requestID: requestID) }
                     }
@@ -67,9 +67,10 @@ struct SearchView: View {
                     Button("Load more results") { Task { await search(nextPage: true, requestID: requestID) } }
                         .frame(maxWidth: .infinity)
                 }
-                if isLoading { ProgressView().frame(maxWidth: .infinity) }
+                if isLoading && stories.isEmpty { LoadingStories() }
+                else if isLoading { ProgressView().frame(maxWidth: .infinity) }
                 if completedSearch && !isLoading && stories.isEmpty && errorMessage == nil && !hasMore {
-                    Text("No stories found.").foregroundColor(.secondary)
+                    ClientNotice(symbol: "magnifyingglass", title: "No stories found", detail: "Try a shorter phrase or a different spelling.")
                 }
             }
             .scrollDismissesKeyboard(.immediately)
