@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct FeedRootView: View {
+    var canPresent = true
     @EnvironmentObject private var store: AppStore
 
     @AppStorage("native.unreadOnly") private var unreadOnly = false
@@ -47,7 +48,144 @@ struct FeedRootView: View {
         }
     }
 
+    @AppStorage("native.personalSelection") private var selection = ""
+    @ObservedObject private var request = FeedRequest.shared
+    @State private var editor: PersonalFeed?
+
+    private var selected: PersonalFeed? {
+        store.personalFeeds.first { $0.id.uuidString == selection }
+    }
+
+    private func save(_ profile: PersonalFeed) {
+        if let index = store.personalFeeds.firstIndex(where: { $0.id == profile.id }) {
+            store.personalFeeds[index] = profile
+        } else {
+            store.personalFeeds.append(profile)
+        }
+        selection = profile.id.uuidString
+    }
+
+    @ViewBuilder
+    private var personalMenu: some View {
+        Section("For You") {
+            ForEach(store.personalFeeds) { profile in
+                Button(profile.name) { selection = profile.id.uuidString }
+            }
+            Button {
+                var draft = PersonalFeed()
+                if !store.personalFeeds.isEmpty { draft.name = "" }
+                editor = draft
+            } label: {
+                Label("Create personal feed", systemImage: "sparkles")
+            }
+        }
+    }
+
+    private func personalList(_ profile: PersonalFeed) -> some View {
+        let picks = store.picks(for: profile, unread: unreadOnly)
+        return List {
+            Section {
+                Button { editor = profile } label: {
+                    Label("Edit interests", systemImage: "slider.horizontal.3")
+                }
+                if let message = store.curatorError {
+                    Text(message).foregroundColor(.secondary)
+                    Button("Retry") { Task { await store.refreshCandidates() } }
+                }
+                if store.curating { ProgressView("Checking five Hacker News feeds…") }
+                if !store.curating && !store.candidates.isEmpty && picks.isEmpty {
+                    Text("No matching stories in this batch. Try broader topics or allow discovery.")
+                    if unreadOnly { Button("Include read stories") { unreadOnly = false } }
+                }
+            } footer: {
+                Text("Ranked on this device from Top, New, Best, Ask and Show HN.")
+            }
+            ForEach(Array(picks.enumerated()), id: \.element.id) { index, pick in
+                VStack(alignment: .leading) {
+                    HStack {
+                        Label(pick.reason, systemImage: "sparkles")
+                            .font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        Menu {
+                            Button("More like this") { feedback(profile, pick.story, 1) }
+                            Button("Less like this") { feedback(profile, pick.story, -1) }
+                            if let host = pick.story.sourceDomain {
+                                Button("Hide " + host) {
+                                    var updated = profile
+                                    updated.blocked.insert(host)
+                                    save(updated)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Tune recommendation")
+                    }
+                    StoryRow(story: pick.story, rank: index + 1, openDetail: size == .regular ? selectDetail : nil)
+                }
+                .frame(maxWidth: 720).frame(maxWidth: .infinity)
+                .swipeActions(edge: .leading) {
+                    Button { store.toggleBookmark(pick.story) } label: {
+                        Label(store.bookmarkedIDs.contains(pick.id) ? "Unsave" : "Save", systemImage: "bookmark")
+                    }.tint(.blue)
+                }
+                .swipeActions {
+                    Button { store.history.hide(pick.id) } label: {
+                        Label("Hide", systemImage: "eye.slash")
+                    }.tint(.orange)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(profile.name)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Menu {
+                    Button("Back to " + store.selectedFeed.title) { selection = "" }
+                    Toggle("Unread only", isOn: $unreadOnly)
+                    if !store.history.hidden.isEmpty {
+                        Button("Restore hidden stories") { store.history.restore() }
+                    }
+                    personalMenu
+                } label: { Label("Feeds", systemImage: "list.bullet") }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { Task { await store.refreshCandidates() } } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }.disabled(store.curating)
+            }
+        }
+        .refreshable { await store.refreshCandidates() }
+        .task { if store.candidates.isEmpty { await store.refreshCandidates() } }
+    }
+
+    private func feedback(_ profile: PersonalFeed, _ story: Story, _ value: Int) {
+        var updated = profile
+        updated.feedback(story, direction: value)
+        save(updated)
+    }
+
     private var feed: some View {
+        Group {
+            if let selected { personalList(selected).id(selected.id) }
+            else { standardFeed }
+        }
+        .sheet(item: $editor) { draft in
+            FeedEditor(draft: draft, existing: store.personalFeeds.contains { $0.id == draft.id }, save: save) {
+                store.personalFeeds.removeAll { $0.id == draft.id }
+                selection = ""
+            }
+        }
+        .task(id: canPresent && editor == nil ? request.draft?.id : nil) {
+            if canPresent, let draft = request.draft, editor == nil {
+                var incoming = draft
+                if !store.personalFeeds.isEmpty { incoming.name = "" }
+                editor = incoming
+                request.draft = nil
+            }
+        }
+    }
+
+    private var standardFeed: some View {
         let rows = visible
         return Group {
             ScrollViewReader { scrollProxy in
@@ -135,6 +273,7 @@ struct FeedRootView: View {
                             if !store.history.hidden.isEmpty {
                                 Button("Restore hidden stories") { store.history.restore() }
                             }
+                            personalMenu
                             Divider()
                             ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
                                 Button(feed.title) {
@@ -325,5 +464,125 @@ private struct ExternalStoryView: View {
         .navigationTitle(story.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if let url = story.webURL { openURL(url) } }
+    }
+}
+
+private struct FeedEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: AppStore
+    @State var draft: PersonalFeed
+    let existing: Bool
+    let save: (PersonalFeed) -> Void
+    let remove: () -> Void
+    @State private var interpreting = false
+    @State private var status = ""
+    @State private var confirmRemoval = false
+    @State private var reviewed = ""
+
+    private var name: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var duplicate: Bool {
+        store.personalFeeds.contains { $0.id != draft.id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Feed name", text: $draft.name)
+                    if duplicate { Text("Choose another name for this feed.").foregroundColor(.secondary) }
+                    TextField("Show me Swift and robotics. Avoid crypto.", text: $draft.prompt, axis: .vertical)
+                        .lineLimit(3...7)
+                        .accessibilityLabel("Reading preferences")
+                        .disabled(interpreting)
+                    Button {
+                        interpreting = true
+                    } label: {
+                        if interpreting { ProgressView("Finding topics…") }
+                        else { Label("Suggest topics", systemImage: "sparkles") }
+                    }.disabled(interpreting || draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if !draft.prompt.isEmpty && draft.prompt != reviewed && !interpreting {
+                        Text("Tap Suggest topics to update the rules before saving. This replaces the terms below.").font(.footnote)
+                    } else if !status.isEmpty { Text(status).font(.footnote) }
+                } header: {
+                    Text("What do you want to read?")
+                } footer: {
+                    Text("Suggestions use the first 600 characters on this device. You can also enter topics directly below. Try “Siri, create a feed in Hacker Client.”")
+                }
+                Section {
+                    TextField("Topics to include", text: $draft.topics, axis: .vertical)
+                        .accessibilityLabel("Topics to include")
+                    TextField("Topics to avoid", text: $draft.avoid, axis: .vertical)
+                        .accessibilityLabel("Topics to avoid")
+                } header: {
+                    Text("Review your rules")
+                } footer: {
+                    Text("Separate topics with commas. The feed matches these words and phrases in headlines and domains. Exclusions always win.")
+                }.disabled(interpreting)
+                Section {
+                    Picker("Discovery", selection: $draft.discovery) {
+                        Text("Matches only").tag(0)
+                        Text("A little").tag(10)
+                        Text("Some").tag(20)
+                        Text("More").tag(33)
+                    }
+                    Toggle("Learn from reads and bookmarks", isOn: $draft.learn)
+                } footer: {
+                    Text("Discovery mixes in popular stories beyond your topics. Learning uses titles available on this device. Turn it off to ignore this history.")
+                }
+                if !draft.weights.isEmpty || !draft.blocked.isEmpty {
+                    Section("Feedback") {
+                        ForEach(draft.blocked.sorted(), id: \.self) { domain in
+                            Button("Unblock " + domain) { draft.blocked.remove(domain) }
+                        }
+                        ForEach(draft.weights.keys.sorted(), id: \.self) { word in
+                            HStack {
+                                Text(word)
+                                Spacer()
+                                Text((draft.weights[word] ?? 0) > 0 ? "More" : "Less")
+                                Button("Clear") { draft.weights[word] = nil }
+                            }
+                        }
+                        Button("Reset feedback") {
+                            draft.weights.removeAll()
+                            draft.blocked.removeAll()
+                        }
+                    }
+                }
+                if existing {
+                    Button("Delete feed", role: .destructive) { confirmRemoval = true }
+                        .confirmationDialog("Delete this feed and its feedback?", isPresented: $confirmRemoval) {
+                            Button("Delete feed", role: .destructive) { remove(); dismiss() }
+                        }
+                }
+            }
+            .navigationTitle(existing ? "Edit feed" : "Create personal feed")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        draft.name = name
+                        save(draft)
+                        dismiss()
+                    }.disabled(interpreting || name.isEmpty || duplicate || PersonalFeed.words(draft.topics).isEmpty ||
+                               (!draft.prompt.isEmpty && reviewed != draft.prompt))
+                }
+            }
+            .onAppear {
+                if existing { reviewed = draft.prompt }
+                else if !draft.prompt.isEmpty { interpreting = true }
+            }
+            .onChange(of: draft.prompt) { _ in status = "" }
+            .task(id: interpreting) {
+                guard interpreting else { return }
+                let result = await FeedInterpreter.interpret(draft.prompt)
+                guard !Task.isCancelled else { return }
+                draft.topics = result.0
+                draft.avoid = result.1
+                reviewed = draft.prompt
+                status = result.2 ? "Apple Intelligence suggested these rules. Review before saving." : "Using local keywords. Adjust any phrases below."
+                interpreting = false
+            }
+        }
     }
 }

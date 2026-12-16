@@ -153,3 +153,111 @@ enum NativeAppError: LocalizedError {
         }
     }
 }
+
+struct PersonalFeed: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name = "For You"
+    var prompt = ""
+    var topics = ""
+    var avoid = ""
+    var discovery = 20
+    var learn = false
+    var weights: [String: Int] = [:]
+    var blocked: Set<String> = []
+
+    private static let filler = Set("""
+        a an the and or with without in i im i'm want would like to read see show me articles news
+        stories on of about please my interested for especially more from less any all that are
+        give find love enjoy posts focus prefer include prioritise prioritize featuring related
+        """.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+
+    static func words(_ text: String) -> [String] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "+" && $0 != "#" }
+            .map(String.init).filter { $0.count > 1 && !filler.contains($0) }
+    }
+
+    static func rules(_ input: String) -> (String, String) {
+        var wanted = [String]()
+        var excluded = [String]()
+        var negative = false
+        for word in input.lowercased().split(whereSeparator: { $0.isWhitespace }) {
+            let token = word.trimmingCharacters(in: .punctuationCharacters)
+            if ["avoid", "exclude", "skip", "no", "without", "not", "ignore", "hide"].contains(token) {
+                negative = true
+            } else if ["include", "prefer", "prioritise", "prioritize", "show"].contains(token) {
+                negative = false
+            } else {
+                for term in words(String(word)) {
+                    if negative {
+                        if !excluded.contains(term) { excluded.append(term) }
+                    } else if !wanted.contains(term) { wanted.append(term) }
+                }
+            }
+            if let last = word.last, ".!?;".contains(last) { negative = false }
+        }
+        return (wanted.joined(separator: ", "), excluded.joined(separator: ", "))
+    }
+
+    mutating func feedback(_ story: Story, direction: Int) {
+        for term in Set(Self.words(story.title).prefix(10)) {
+            let weight = min(6, max(-6, (weights[term] ?? 0) + direction * 2))
+            weights[term] = weight == 0 ? nil : weight
+        }
+    }
+
+    struct Pick: Identifiable {
+        let story: Story
+        let reason: String
+        let score: Int
+        var id: Int { story.id }
+    }
+
+    private static func phrases(_ text: String) -> [String] {
+        text.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            .map { words($0).joined(separator: " ") }.filter { !$0.isEmpty }
+    }
+
+    func rank(_ candidates: [Story], interests: [String: Int] = [:]) -> [Pick] {
+        let include = Set(Self.phrases(topics)).sorted()
+        let exclude = Self.phrases(avoid)
+        var seen = Set<Int>()
+        var matches = [Pick]()
+        var extras = [Pick]()
+        for story in candidates {
+            guard seen.insert(story.id).inserted, story.dead != true, story.deleted != true,
+                  !blocked.contains(story.sourceDomain ?? "") else { continue }
+            let title = Self.words(story.title)
+            let searchable = " " + title.joined(separator: " ") + " | " +
+                Self.words(story.sourceDomain ?? "").joined(separator: " ") + " "
+            func contains(_ term: String) -> Bool { searchable.contains(" " + term + " ") }
+            guard !exclude.contains(where: contains) else { continue }
+            let hits = include.filter(contains)
+            let terms = Set(title)
+            let votes = terms.reduce(0) { $0 + (weights[$1] ?? 0) }
+            let learned = learn ? terms.reduce(0) { $0 + (interests[$1] ?? 0) } : 0
+            let quality = min(8, max(0, story.score ?? 0) / 50) + min(4, (story.descendants ?? 0) / 25)
+            let relevance = hits.count * 12 + votes * 3 + min(6, learned)
+            if relevance > 0 {
+                var reasons = Array(hits.prefix(3))
+                if votes > 0 { reasons.append("your feedback") }
+                if learned > 0 { reasons.append("reading history") }
+                matches.append(Pick(story: story, reason: "Matches " + reasons.joined(separator: " · "), score: relevance + quality))
+            } else if votes >= 0 {
+                extras.append(Pick(story: story, reason: "Discovery · outside your topics", score: quality))
+            }
+        }
+        matches.sort { $0.score > $1.score }
+        extras.sort { $0.score > $1.score }
+        guard discovery > 0 else { return matches }
+        if matches.isEmpty { return Array(extras.prefix(5)) }
+        var results = [Pick]()
+        var extra = extras.makeIterator()
+        for pick in matches {
+            results.append(pick)
+            if (results.count + 1) % max(2, 100 / discovery) == 0, let next = extra.next() {
+                results.append(next)
+            }
+        }
+        return results
+    }
+}

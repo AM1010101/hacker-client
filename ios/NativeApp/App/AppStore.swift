@@ -2,6 +2,71 @@ import SwiftUI
 
 @MainActor
 final class AppStore: ObservableObject {
+    @Published var personalFeeds = (try? JSONDecoder().decode([PersonalFeed].self,
+        from: UserDefaults.standard.data(forKey: "native.personalFeeds") ?? Data())) ?? [] {
+        didSet {
+            if let data = try? JSONEncoder().encode(personalFeeds) {
+                UserDefaults.standard.set(data, forKey: "native.personalFeeds")
+            }
+        }
+    }
+    @Published private(set) var candidates: [Story] = []
+    @Published private(set) var curating = false
+    @Published private(set) var curatorError: String?
+
+    func refreshCandidates() async {
+        guard !curating else { return }
+        curating = true
+        curatorError = nil
+        defer { curating = false }
+        var ids = [Int]()
+        var seen = Set<Int>()
+        var partial = false
+        for feed in [FeedKind.top, .new, .best, .ask, .show] {
+            guard !Task.isCancelled else { return }
+            do {
+                let source = try await client.fetchFeedIDs(feed)
+                let limit = ids.count + 12
+                for id in source where seen.insert(id).inserted {
+                    ids.append(id)
+                    if ids.count == limit { break }
+                }
+            } catch { partial = true }
+        }
+        var loaded = [Story]()
+        for start in stride(from: 0, to: ids.count, by: 20) {
+            guard !Task.isCancelled else { return }
+            do {
+                let page = Array(ids[start..<min(start + 20, ids.count)])
+                loaded += try await client.fetchStories(ids: page)
+            } catch { partial = true }
+        }
+        guard !Task.isCancelled else { return }
+        if loaded.isEmpty {
+            curatorError = "Couldn’t refresh stories. Check your connection and try again."
+        } else {
+            loaded.forEach(upsertStory)
+            candidates = loaded
+            if partial { curatorError = "Some sources didn’t load. Pull down to retry." }
+        }
+    }
+
+    func picks(for feed: PersonalFeed, unread: Bool) -> [PersonalFeed.Pick] {
+        var interests = [String: Int]()
+        if feed.learn {
+            for story in storiesByID.values {
+                guard history.read[story.id] != nil || bookmarkedIDs.contains(story.id) else { continue }
+                let value = (bookmarkedIDs.contains(story.id) ? 3 : 0) + (history.read[story.id] == nil ? 0 : 1)
+                guard !history.hidden.contains(story.id) else { continue }
+                for word in Set(PersonalFeed.words(story.title)) {
+                    interests[word, default: 0] += value
+                }
+            }
+        }
+        let pool = candidates.filter { !history.hidden.contains($0.id) && (!unread || history.read[$0.id] == nil) }
+        return feed.rank(pool, interests: interests)
+    }
+
     @Published var history = (try? JSONDecoder().decode(ReadingHistory.self,
         from: UserDefaults.standard.data(forKey: "native.history") ?? Data())) ?? ReadingHistory() {
         didSet {

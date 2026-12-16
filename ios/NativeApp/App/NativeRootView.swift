@@ -34,6 +34,7 @@ struct NativeRootView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("native.didTour") private var didTour = false
+    @ObservedObject private var feedRequest = FeedRequest.shared
     @State private var selectedTab: NativeTab = .feeds
 
     private var accentColor: Color {
@@ -55,7 +56,7 @@ struct NativeRootView: View {
 
     var body: some View {
         ZStack {
-            tabContent(.feeds) { FeedRootView() }
+            tabContent(.feeds) { FeedRootView(canPresent: selectedTab == .feeds && didTour) }
             if store.showSavedTab { tabContent(.saved) { SavedStoriesView() } }
             tabContent(.search) { SearchView() }
             if store.showOfflineTab { tabContent(.offline) { OfflineView() } }
@@ -68,6 +69,9 @@ struct NativeRootView: View {
         .tint(accentColor)
         .sheet(isPresented: Binding(get: { !didTour }, set: { didTour = !$0 })) {
             WelcomeTour { didTour = true }
+        }
+        .onChange(of: feedRequest.draft?.id) { id in
+            if id != nil { selectedTab = .feeds }
         }
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
         .onChange(of: store.showSavedTab) { isVisible in
@@ -142,7 +146,7 @@ private struct WelcomeTour: View {
         Step(artwork: "TourCloud", title: "Keep your favourites",
              detail: "Swipe right on a story to bookmark it. Find it again in Saved by searching for a title, author or tag."),
         Step(artwork: "TourChip", title: "Ask on your device",
-             detail: "Tap the sparkles in Reader to summarise an article, suggest tags or ask a question. In a discussion, explore where commenters agree and disagree."),
+             detail: "Open the Feeds menu and choose Create personal feed. Describe what you like and what to skip. Tap the sparkles in Reader to summarise stories or ask questions."),
         Step(artwork: "TourCommunity", title: "Join the conversation",
              detail: "Sign in to Hacker News in Settings to upvote stories and comments. Tap a story’s comment count to join the discussion, then tap Reply under a comment to answer it directly.")
     ]
@@ -172,7 +176,7 @@ private struct WelcomeTour: View {
                         Label("Bookmarks stay on this device. Upvotes go to your Hacker News account. iCloud sync isn’t available yet.", systemImage: "icloud.slash")
                             .font(.callout)
                     } else if page == 2 {
-                        Text(ReadingAssistant.available ? "Apple Intelligence runs locally. With a story open, try saying “Siri, ask Hacker Client about this story.”" : ReadingAssistant.unavailable)
+                        Text(ReadingAssistant.available ? "Try saying “Siri, create a feed in Hacker Client.” Apple Intelligence suggests topics on this device." : ReadingAssistant.unavailable)
                             .font(.callout).foregroundColor(.secondary)
                     } else {
                         Label("Use the arrows to skip between threads. Look for New when you come back.", systemImage: "arrow.up.arrow.down")

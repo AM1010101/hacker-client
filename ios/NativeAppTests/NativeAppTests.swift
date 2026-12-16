@@ -79,6 +79,29 @@ final class HackerNewsClientTests: XCTestCase {
 
 final class FeedRefreshTests: XCTestCase {
     @MainActor
+    func testPersonalCandidatesDeduplicateAndSurviveFailedRefresh() async throws {
+        var responses = ["/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json"))]
+        for feed in [FeedKind.top, .best, .show, .new, .ask] {
+            responses["/v0/\(feed.endpoint).json"] = Data("[101]".utf8)
+        }
+        FixtureURLProtocol.reset(responses: responses)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+        await store.refreshCandidates()
+        XCTAssertEqual(store.candidates.map(\.id), [101])
+        XCTAssertNil(store.curatorError)
+        XCTAssertTrue(store.stories.isEmpty)
+        XCTAssertEqual(FixtureURLProtocol.recordedRequests.filter { $0.url?.path == "/v0/item/101.json" }.count, 1)
+        FixtureURLProtocol.reset()
+        await store.refreshCandidates()
+        XCTAssertNotNil(store.curatorError)
+        XCTAssertFalse(store.curating)
+        XCTAssertEqual(store.candidates.map(\.id), [101])
+    }
+
+    @MainActor
     func testFailedRefreshKeepsStoriesAndCanRecover() async throws {
         let responses = [
             "/v0/topstories.json": Data("[101]".utf8),
@@ -727,5 +750,68 @@ final class ReadingHistoryTests: XCTestCase {
         comment.deleted = true
         XCTAssertFalse(comment.isNew(since: date))
         XCTAssertFalse(Comment.pending(author: "me", body: "hello").isNew(since: date))
+    }
+}
+
+final class PersonalFeedTests: XCTestCase {
+    func testInstructionsAndBoundaries() {
+        let rules = PersonalFeed.rules("Show me Swift and AI. Avoid crypto and funding.")
+        XCTAssertEqual(rules.0, "swift, ai")
+        XCTAssertEqual(rules.1, "crypto, funding")
+        var feed = PersonalFeed()
+        feed.topics = rules.0
+        feed.avoid = rules.1
+        feed.discovery = 0
+        let stories = [
+            Story(id: 1, title: "Mail server internals"),
+            Story(id: 2, title: "AI funding"),
+            Story(id: 3, title: "Swift and AI"),
+            Story(id: 3, title: "Swift and AI"),
+            Story(id: 4, title: "Swift", deleted: true)
+        ]
+        XCTAssertEqual(feed.rank(stories).map(\.id), [3])
+    }
+
+    func testExclusionsAndSourceBlocksOverrideDiscoveryAndLearning() {
+        var feed = PersonalFeed()
+        feed.topics = "swift"
+        feed.learn = true
+        feed.blocked = ["example.org"]
+        feed.avoid = "token sales"
+        let stories = [
+            Story(id: 1, title: "Token sales in Swift"),
+            Story(id: 2, title: "Swift", url: URL(string: "https://www.example.org/story")),
+            Story(id: 3, title: "A garden")
+        ]
+        XCTAssertEqual(feed.rank(stories, interests: ["swift": 10]).map(\.id), [3])
+    }
+
+    func testLearningIsOptionalAndFeedbackPersists() throws {
+        var feed = PersonalFeed()
+        feed.discovery = 0
+        feed.topics = "robots"
+        let story = Story(id: 1, title: "Orchids")
+        let history = ["orchids": 2]
+        XCTAssertTrue(feed.rank([story], interests: history).isEmpty)
+        feed.learn = true
+        XCTAssertEqual(feed.rank([story], interests: history).first?.id, 1)
+        feed.learn = false
+        feed.feedback(story, direction: 1)
+        let copy = try JSONDecoder().decode(PersonalFeed.self, from: JSONEncoder().encode(feed))
+        XCTAssertEqual(copy, feed)
+        XCTAssertEqual(copy.rank([story]).first?.id, 1)
+        feed.feedback(story, direction: -1)
+        XCTAssertTrue(feed.rank([story]).isEmpty)
+    }
+
+    func testDiscoveryInterleavesAndRanksMatches() {
+        var feed = PersonalFeed()
+        feed.topics = "open source, swift"
+        let stories = [Story(id: 1, title: "Travel"), Story(id: 2, title: "Swift"),
+                       Story(id: 3, title: "Open source Swift"), Story(id: 4, title: "Open source"),
+                       Story(id: 5, title: "Swift libraries")]
+        XCTAssertEqual(feed.rank(stories).map(\.id), [3, 2, 4, 5, 1])
+        feed.discovery = 0
+        XCTAssertEqual(feed.rank(stories).map(\.id), [3, 2, 4, 5])
     }
 }
