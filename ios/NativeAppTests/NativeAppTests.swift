@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 import Foundation
 @testable import NativeApp
@@ -858,5 +859,38 @@ final class PersonalFeedTests: XCTestCase {
         XCTAssertEqual(feed.rank(stories).map(\.id), [3, 2, 4, 5, 1])
         feed.discovery = 0
         XCTAssertEqual(feed.rank(stories).map(\.id), [3, 2, 4, 5])
+    }
+}
+
+final class CommentTextTests: XCTestCase {
+    func testFormattingAndLinks() throws {
+        let html = #"A &amp; B<p><i>hi</i><br><a href="https://example.org/?x=1&amp;y=2" rel="nofollow">link</a><pre><code>&lt;x&gt;</code></pre>"#
+        let text = CommentText.render(html, font: .systemFont(ofSize: 18), offline: false)
+        XCTAssertEqual(text.string, "A & B\n\nhi\nlink\n\n<x>")
+        let font = try XCTUnwrap(text.attribute(.font, at: 7, effectiveRange: nil) as? UIFont)
+        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitItalic))
+        XCTAssertEqual((text.attribute(.link, at: 10, effectiveRange: nil) as? URL)?.absoluteString, "https://example.org/?x=1&y=2")
+        let offline = CommentText.render(html, font: .systemFont(ofSize: 18), offline: true)
+        XCTAssertNil(offline.attribute(.link, at: 10, effectiveRange: nil))
+    }
+
+    func testPendingParagraphsAndEntities() {
+        let body = "Hello 👋\nIt's <code>\n\nMore & more"
+        let html = Comment.pending(author: "someone", body: body).text!
+        XCTAssertEqual(CommentText.render(html, font: .systemFont(ofSize: 17), offline: false).string, body)
+    }
+}
+
+final class ReadingAssistantTests: XCTestCase {
+    func testExcerptsRespectCommentBoundaries() {
+        let sample = " First\nsecond line\n---\n\n---\nNext"
+        XCTAssertEqual(ReadingAssistant.excerpts(sample, discussion: true), ["First\nsecond line", "Next"])
+    }
+
+    func testLongArticlePreviewIsBounded() {
+        let paragraph = String(repeating: "a", count: 401)
+        let result = ReadingAssistant.excerpts(Array(repeating: paragraph, count: 8).joined(separator: "\n"), discussion: false)
+        XCTAssertEqual(result.count, 5)
+        XCTAssertEqual(result.first, String(paragraph.prefix(400)) + "…")
     }
 }

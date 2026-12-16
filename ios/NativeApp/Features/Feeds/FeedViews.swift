@@ -337,7 +337,8 @@ struct FeedRootView: View {
                     withAnimation(reduceMotion ? nil : ClientStyle.motion) { scrollProxy.scrollTo(firstStory.id, anchor: .top) }
                 }
                 .listStyle(.plain)
-                .navigationTitle("Hacker Client")
+                .navigationTitle(store.selectedFeed == .top ? "Hacker Client" : store.selectedFeed.title)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Menu {
@@ -416,34 +417,37 @@ struct StoryRow: View {
         let author = currentStory.by ?? "unknown"
         let relativeTime = currentStory.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? ""
         let domain = currentStory.sourceDomain
-        let metadata = Text("▲ \(score)").font(.subheadline.weight(.semibold))
-            + Text(" · by \(author) · \(relativeTime)\(domain.map { " · \($0)" } ?? "")")
-        VStack(alignment: .leading, spacing: 6) {
+        let muted = Color.primary.opacity(0.68)
+        let read = store.history.read[story.id] != nil
+        let metadata = [domain, author, relativeTime].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        VStack(alignment: .leading, spacing: 2) {
             Button {
                 if let openDetail { openDetail(currentStory, false) }
                 else { showStory = true }
             } label: {
-                Text("\(rank). \(currentStory.title)")
-                    .font(.headline)
-                    .multilineTextAlignment(.leading)
-                    .foregroundColor(.primary)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text("\(rank)").font(.subheadline.bold().monospacedDigit()).foregroundStyle(.tint)
+                        Text(currentStory.title)
+                            .font(.headline)
+                            .foregroundColor(read ? muted : .primary)
+                        if read {
+                            Image(systemName: "checkmark.circle.fill").font(.caption)
+                                .foregroundColor(muted).accessibilityLabel("Read")
+                        }
+                    }
+                    Text(metadata).font(.caption).foregroundColor(muted)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if store.history.read[story.id] != nil {
-                Label("Read", systemImage: "checkmark.circle").font(.caption).foregroundColor(.secondary)
-            }
             if let tags = store.history.tags[story.id] {
                 Label(tags, systemImage: "tag").font(.caption)
             }
-            metadata
-            .font(.caption)
-            .foregroundColor(.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("\(score) points, by \(author), \(relativeTime)\(domain.map { ", source: \($0)" } ?? "")")
-            HStack(spacing: 8) {
-                Spacer(minLength: 4)
+            HStack(spacing: 16) {
                 Button {
                     guard account.isSignedIn else { showAccount = true; return }
                     Task {
@@ -451,20 +455,27 @@ struct StoryRow: View {
                         catch { voteError = error.localizedDescription }
                     }
                 } label: {
-                    Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundColor(account.votedIDs.contains(currentStory.id) ? Color.accentColor : .primary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 5) {
+                        Image(systemName: account.votedIDs.contains(currentStory.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                        Text(score, format: .number)
+                    }
+                    .foregroundColor(account.votedIDs.contains(currentStory.id) ? Color.accentColor : muted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo upvote" : "Upvote")
+                .accessibilityValue("\(score) points")
                 Button {
                     if let openDetail { openDetail(currentStory, true) }
                     else { showDiscussion = true }
                 } label: {
-                    Label("\(currentStory.descendants ?? 0)", systemImage: "text.bubble")
-                        .foregroundColor(.primary)
-                        .frame(minHeight: 44)
+                    HStack(spacing: 5) {
+                        Image(systemName: "bubble.left")
+                        Text(currentStory.descendants ?? 0, format: .number)
+                    }
+                        .foregroundColor(muted)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -480,9 +491,10 @@ struct StoryRow: View {
                     }
                     .navigationViewStyle(.stack)
                 }
+                Spacer(minLength: 0)
                 Button { ClientStyle.tap(); store.toggleBookmark(currentStory) } label: {
                     Image(systemName: store.bookmarkedIDs.contains(currentStory.id) ? "bookmark.fill" : "bookmark")
-                        .foregroundColor(store.bookmarkedIDs.contains(currentStory.id) ? .accentColor : .primary)
+                        .foregroundColor(store.bookmarkedIDs.contains(currentStory.id) ? .accentColor : muted)
                         .scaleEffect(store.bookmarkedIDs.contains(currentStory.id) ? 1.12 : 1)
                         .animation(reduceMotion ? nil : ClientStyle.motion, value: store.bookmarkedIDs.contains(currentStory.id))
                         .frame(minWidth: 44, minHeight: 44)
@@ -491,10 +503,14 @@ struct StoryRow: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(store.bookmarkedIDs.contains(currentStory.id) ? "Remove saved story" : "Save story")
             }
+            .font(.subheadline.weight(.medium))
         }
         .frame(maxWidth: 720, alignment: .leading)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 5)
+        .padding(.top, 12)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
             Button("OK", role: .cancel) { voteError = nil }
         } message: { Text(voteError ?? "Please try again.") }
@@ -570,22 +586,23 @@ private struct FeedEditor: View {
                     TextField("Feed name", text: $draft.name)
                     if duplicate { Text("Choose another name for this feed.").foregroundColor(.secondary) }
                     TextField("Show me Swift and robotics. Avoid crypto.", text: $draft.prompt, axis: .vertical)
-                        .lineLimit(3...7)
+                        .lineLimit(2...5)
                         .accessibilityLabel("Reading preferences")
                         .disabled(interpreting)
                     Button {
                         interpreting = true
                     } label: {
                         if interpreting { ProgressView("Finding topics…") }
-                        else { Label("Suggest topics", systemImage: "sparkles") }
+                        else { Label(draft.topics.isEmpty ? "Find topics" : "Update topics", systemImage: "sparkles") }
                     }.disabled(interpreting || draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if draft.prompt.count > 600 {
+                        Text("Only the first 600 characters are used for suggestions.").font(.footnote)
+                    }
                     if !draft.prompt.isEmpty && draft.prompt != reviewed && !interpreting {
-                        Text("Tap Suggest topics to update the rules before saving. This replaces the terms below.").font(.footnote)
+                        Text(draft.topics.isEmpty ? "Find topics to preview your feed settings." : "Updating topics replaces the lists below.").font(.footnote)
                     } else if !status.isEmpty { Text(status).font(.footnote) }
                 } header: {
                     Text("What do you want to read?")
-                } footer: {
-                    Text("Suggestions use the first 600 characters on this device. You can also enter topics directly below. Try “Siri, create a feed in Hacker Client.”")
                 }
                 Section {
                     TextField("Topics to include", text: $draft.topics, axis: .vertical)
@@ -593,9 +610,9 @@ private struct FeedEditor: View {
                     TextField("Topics to avoid", text: $draft.avoid, axis: .vertical)
                         .accessibilityLabel("Topics to avoid")
                 } header: {
-                    Text("Review your rules")
+                    Text("Topics")
                 } footer: {
-                    Text("Separate topics with commas. The feed matches these words and phrases in headlines and domains. Exclusions always win.")
+                    Text("Separate topics with commas. Stories matching an avoided topic stay hidden.")
                 }.disabled(interpreting)
                 Section {
                     Picker("Discovery", selection: $draft.discovery) {
@@ -659,7 +676,7 @@ private struct FeedEditor: View {
                 draft.topics = result.0
                 draft.avoid = result.1
                 reviewed = draft.prompt
-                status = result.2 ? "Apple Intelligence suggested these rules. Review before saving." : "Using local keywords. Adjust any phrases below."
+                status = result.2 ? "Edit the suggested topics below, then save." : "Check the keywords below, then save."
                 interpreting = false
             }
         }

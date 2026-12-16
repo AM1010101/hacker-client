@@ -420,6 +420,12 @@ enum ReadingAssistant {
 
     static let unavailable = "Requires iOS 26 or later with Apple Intelligence enabled and its model ready on a supported device."
 
+    static func excerpts(_ source: String, discussion: Bool) -> [String] {
+        let parts = source.components(separatedBy: discussion ? "\n---\n" : "\n")
+        return parts.lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(5).map { String($0.prefix(400)) + ($0.count > 400 ? "…" : "") }
+    }
+
     static func answer(_ request: String, source: String) async throws -> String {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *), available {
@@ -483,8 +489,11 @@ struct InsightButton: View {
     @State private var presented = false
 
     var body: some View {
-        Button { presented = true } label: { Image(systemName: "sparkles") }
-            .accessibilityLabel(discussion ? "Discussion insights" : "Article insights")
+        let title = ReadingAssistant.available ? "Summary" : "Excerpts"
+        Button { presented = true } label: {
+            Text(title).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+        }
+            .accessibilityIdentifier("reading-assistant")
             .onAppear {
                 ActiveReading.remove(token)
                 ActiveReading.order.append(token)
@@ -506,67 +515,126 @@ private struct InsightPanel: View {
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
     @State private var output = ""
-    @State private var request: String?
-    @State private var tags = false
+    @State private var action = Action.summary
+    @State private var loading = true
+    @State private var failed = false
+    @State private var revision = 0
+    @FocusState private var typing: Bool
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(discussion ? "Based on a sample of loaded top-level comments. Tone is an estimate." : "Long articles use excerpts from the beginning and end.")
-                    Text("Generated on this device. Check important details against the original.")
-                }.font(.footnote).foregroundColor(.secondary)
-                if ReadingAssistant.available {
-                    Section {
-                        Button("Summarise") { run("Summarise the main points in three short bullets.") }
-                        if discussion {
-                            Button("Explore sentiment") { run("Describe the overall tone, points of agreement and dissent with examples.") }
-                        } else {
-                            Button("Suggest tags") { run("Return only three short topic tags separated by commas.", asTags: true) }
-                        }
-                        TextField("Ask a question", text: $question, axis: .vertical).lineLimit(1...4)
-                        Button("Ask") { run(question) }
-                            .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }.disabled(request != nil)
-                    if request != nil { ProgressView("Reading…") }
-                    if !output.isEmpty {
-                        Section("Result") {
-                            Text(output).textSelection(.enabled)
-                            if tags {
-                                Button("Apply tags") {
-                                    store.history.tags[storyID] = String(output.prefix(160))
-                                    tags = false
-                                }
-                            }
-                        }
-                    }
-                    if let saved = store.history.tags[storyID] {
-                        Section("Your tags") {
-                            Text(saved)
-                            Button("Remove tags", role: .destructive) { store.history.tags[storyID] = nil }
-                        }
-                    }
-                } else { Text(ReadingAssistant.unavailable) }
+    private enum Action {
+        case summary, views, tags, ask(String)
+
+        var title: String {
+            switch self {
+            case .summary: return "Summary"
+            case .views: return "Where people agree and disagree"
+            case .tags: return "Suggested tags"
+            case .ask(let text): return text
             }
-            .navigationTitle(discussion ? "Discussion insights" : "Article insights")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
-            .task(id: request) {
-                guard let request else { return }
-                defer { self.request = nil }
-                do { output = try await ReadingAssistant.answer(request, source: source) }
-                catch {
-                    tags = false
-                    output = "Couldn’t generate a response. Try a shorter question or another story."
-                }
+        }
+
+        var prompt: String {
+            switch self {
+            case .summary: return "Summarise the main points in three short bullets."
+            case .views: return "Explain where commenters agree and disagree. Give examples and describe the tone."
+            case .tags: return "Return only three short topic tags separated by commas."
+            case .ask(let text): return text
             }
         }
     }
 
-    private func run(_ text: String, asTags: Bool = false) {
-        output = ""
-        tags = asTags
-        request = text
+    var body: some View {
+        NavigationStack {
+            List {
+                if ReadingAssistant.available {
+                    Section {
+                        if loading {
+                            ProgressView("Reading…")
+                        } else if failed {
+                            Text("Couldn’t generate a response.")
+                            Button("Try again") { run(action) }
+                        } else {
+                            Text(output).textSelection(.enabled)
+                            if case .tags = action {
+                                Button(store.history.tags[storyID] == nil ? "Save tags" : "Replace saved tags") {
+                                    store.history.tags[storyID] = String(output.prefix(160))
+                                }.disabled(store.history.tags[storyID] == String(output.prefix(160)))
+                            }
+                        }
+                    } header: {
+                        Text(action.title).textCase(nil)
+                    } footer: {
+                        Text(discussion ? "Uses a sample of top-level comments on this device." : "Apple Intelligence uses the beginning and end of long articles.")
+                    }
+                    Section {
+                        HStack {
+                            TextField(discussion ? "Ask about the comments" : "Ask about the article", text: $question, axis: .vertical)
+                                .lineLimit(1...4)
+                                .focused($typing)
+                            Button {
+                                run(.ask(question.trimmingCharacters(in: .whitespacesAndNewlines)))
+                                question = ""
+                            } label: {
+                                Image(systemName: "arrow.up.circle.fill").font(.title2).frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Ask")
+                            .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        if case .summary = action {
+                            EmptyView()
+                        } else {
+                            Button("Summarise again") { run(.summary) }
+                        }
+                        if discussion {
+                            Button("Compare viewpoints") { run(.views) }
+                        } else {
+                            Button("Suggest tags") { run(.tags) }
+                        }
+                    }.disabled(loading)
+                } else {
+                    Section {
+                        ForEach(Array(ReadingAssistant.excerpts(source, discussion: discussion).enumerated()), id: \.offset) { _, text in
+                            Text(text).textSelection(.enabled)
+                        }
+                    } header: {
+                        Text(discussion ? "From top-level comments" : "From the article")
+                    } footer: {
+                        Text("These are excerpts. Summaries and questions need Apple Intelligence on iOS 26 or later.")
+                    }
+                }
+                if let saved = store.history.tags[storyID] {
+                    Section("Your tags") {
+                        Text(saved)
+                        Button("Remove tags", role: .destructive) { store.history.tags[storyID] = nil }
+                    }
+                }
+            }
+            .navigationTitle(discussion ? "Comments" : "Article")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+            .task(id: revision) {
+                guard ReadingAssistant.available else { return }
+                do {
+                    let answer = try await ReadingAssistant.answer(action.prompt, source: source)
+                    guard !Task.isCancelled else { return }
+                    output = answer
+                    failed = answer.isEmpty || answer == ReadingAssistant.unavailable
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failed = true
+                }
+                loading = false
+            }
+        }
+    }
+
+    private func run(_ next: Action) {
+        typing = false
+        action = next
+        loading = true
+        failed = false
+        revision += 1
     }
 }
 

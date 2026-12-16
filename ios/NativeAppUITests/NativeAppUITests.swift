@@ -124,3 +124,67 @@ final class NativeAppLaunchPerformanceUITests: XCTestCase {
         }
     }
 }
+
+final class NativeAppReadingUITests: XCTestCase {
+    @MainActor
+    func testDarkModeSwitch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-native.didTour", "YES"]
+        app.launch()
+        app.buttons["tab-settings"].tap()
+        let toggle = app.switches["dark-mode"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let original = toggle.value as? String
+        let expected = original == "1" ? "0" : "1"
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, expected)
+        app.terminate()
+        app.launch()
+        app.buttons["tab-settings"].tap()
+        XCTAssertEqual(toggle.value as? String, expected)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, original)
+    }
+
+    @MainActor
+    func testScrollLiveDiscussion() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-native.didTour", "YES"]
+        app.launch()
+        let discussions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Open discussion,'"))
+        try XCTSkipUnless(discussions.firstMatch.waitForExistence(timeout: 20), "No live feed")
+        let target = discussions.allElementsBoundByIndex.first { button in
+            let count = Int(button.label.filter { $0.isNumber }) ?? 0
+            return count >= 30 && button.isHittable
+        }
+        try XCTSkipUnless(target != nil, "No active discussion visible")
+        target?.tap()
+        let next = app.buttons["Next thread"]
+        XCTAssertTrue(next.waitForExistence(timeout: 20))
+        let assistant = app.buttons["reading-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 5))
+        assistant.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+
+        let bodies = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'comment-body-'"))
+        var body = bodies.allElementsBoundByIndex.first { $0.isHittable }
+        for _ in 0..<4 where body == nil {
+            app.swipeUp()
+            body = bodies.allElementsBoundByIndex.first { $0.isHittable }
+        }
+        let visible = try XCTUnwrap(body)
+        let id = visible.identifier.replacingOccurrences(of: "comment-body-", with: "")
+        let header = app.buttons["comment-header-\(id)"]
+        let selectedBody = app.textViews[visible.identifier]
+        selectedBody.tap()
+        XCTAssertTrue(selectedBody.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(header.value as? String, "Collapsed")
+        header.tap()
+        XCTAssertTrue(selectedBody.waitForExistence(timeout: 3))
+        for _ in 0..<8 { app.swipeUp(velocity: .fast) }
+        for _ in 0..<4 { app.swipeDown(velocity: .fast) }
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(next.isHittable)
+    }
+}

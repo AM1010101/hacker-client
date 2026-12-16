@@ -56,14 +56,14 @@ struct NativeRootView: View {
     }
 
     var body: some View {
-        ZStack {
-            tabContent(.feeds) { FeedRootView(canPresent: selectedTab == .feeds && didTour) }
-            if store.showSavedTab { tabContent(.saved) { SavedStoriesView() } }
-            tabContent(.search) { SearchView() }
-            if store.showOfflineTab { tabContent(.offline) { OfflineView() } }
-            tabContent(.settings) { SettingsView() }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+            ZStack {
+                tabContent(.feeds) { FeedRootView(canPresent: selectedTab == .feeds && didTour) }
+                if store.showSavedTab { tabContent(.saved) { SavedStoriesView() } }
+                tabContent(.search) { SearchView() }
+                if store.showOfflineTab { tabContent(.offline) { OfflineView() } }
+                tabContent(.settings) { SettingsView() }
+            }
             tabBar
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
@@ -151,9 +151,9 @@ private struct WelcomeTour: View {
         Step(artwork: "TourCloud", title: "Keep your favourites",
              detail: "Swipe right on a story to bookmark it. Find it again in Saved by searching for a title, author or tag."),
         Step(artwork: "TourChip", title: "Ask on your device",
-             detail: "Open the Feeds menu and choose Create personal feed. Describe what you like and what to skip. Tap the sparkles in Reader to summarise stories or ask questions."),
+             detail: "Choose Create personal feed in the Feeds menu. Describe what to include and what to skip. You can edit the topics before saving."),
         Step(artwork: "TourCommunity", title: "Join the conversation",
-             detail: "Sign in to Hacker News in Settings to upvote stories and comments. Tap a story’s comment count to join the discussion, then tap Reply under a comment to answer it directly.")
+             detail: "Sign in to Hacker News in Settings to upvote stories and comments. Tap a comment to collapse it. Tap the author to expand it again.")
     ]
 
     var body: some View {
@@ -181,7 +181,7 @@ private struct WelcomeTour: View {
                         Label("Bookmarks stay on this device. Upvotes go to your Hacker News account. iCloud sync isn’t available yet.", systemImage: "icloud.slash")
                             .font(.callout)
                     } else if page == 2 {
-                        Text(ReadingAssistant.available ? "Try saying “Siri, create a feed in Hacker Client.” Apple Intelligence suggests topics on this device." : ReadingAssistant.unavailable)
+                        Text(ReadingAssistant.available ? "Tap Summary in an article or discussion, then ask a question." : "Tap Excerpts in an article or discussion to preview the original text.")
                             .font(.callout).foregroundColor(.secondary)
                     } else {
                         Label("Use the arrows to skip between threads. Look for New when you come back.", systemImage: "arrow.up.arrow.down")

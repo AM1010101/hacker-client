@@ -55,7 +55,10 @@ struct DiscussionView: View {
     @State private var excerpt = ""
     private var sample: String {
         comments.lazy.filter { $0.isVisible && $0.id > 0 }.compactMap(\.text).prefix(20)
-            .map { String($0.prefix(400)).replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression) }
+            .map { html in
+                let plain = CommentText.render(html, font: .preferredFont(forTextStyle: .body), offline: true).string
+                return String(plain.prefix(400)) + (plain.count > 400 ? "…" : "")
+            }
             .joined(separator: "\n---\n")
     }
 
@@ -112,8 +115,9 @@ struct DiscussionView: View {
     }
 
     private func threadList(_ threads: [Comment]) -> some View {
-        List {
-            Section {
+        // Avoid collection view cell reuse while variable-height replies are laid out.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(currentStory.title).font(.title3.bold())
                     if let host = currentStory.webURL?.host {
@@ -153,8 +157,20 @@ struct DiscussionView: View {
                     }
                 }
                 .padding(.vertical, 4)
-            }
-            Section {
+                Divider()
+                HStack {
+                    Text("Comments (\(currentStory.descendants ?? comments.count))")
+                    Spacer()
+                    if isOffline {
+                        EmptyView()
+                    } else if account.isSignedIn {
+                        Button("Add comment") { showComposer = true }
+                    } else {
+                        Button("Sign in") { showAccount = true }
+                    }
+                    if isLoading { ProgressView().scaleEffect(0.8) }
+                }
+                .font(.subheadline.weight(.semibold))
                 Picker("Sort", selection: $sortRawValue) {
                     ForEach(CommentSort.allCases) { option in
                         Text(option.rawValue).tag(option.rawValue)
@@ -188,32 +204,21 @@ struct DiscussionView: View {
                         .background(GeometryReader { geo in
                             Color.clear.preference(key: ThreadFrames.self, value: [comment.id: geo.frame(in: .named("threads"))])
                         })
-                        .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
+                        .overlay(alignment: .bottom) { Divider() }
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
                     ClientNotice(symbol: "bubble.left.and.bubble.right", title: "No comments yet", detail: isOffline ? "There are no comments in this snapshot." : "Be the first to join the conversation.")
                 }
-            } header: {
-                HStack {
-                    Text("Comments (\(currentStory.descendants ?? comments.count))")
-                    Spacer()
-                    if isOffline {
-                        EmptyView()
-                    } else if account.isSignedIn {
-                        Button("Add comment") { showComposer = true }
-                    } else {
-                        Button("Sign in") { showAccount = true }
-                    }
-                    if isLoading { ProgressView().scaleEffect(0.8) }
-                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .coordinateSpace(name: "threads")
         .onPreferenceChange(ThreadFrames.self) { frames in
             let next = frames.lazy.filter { $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }?.key
             if currentThread != next { currentThread = next }
         }
-        .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder
@@ -244,7 +249,6 @@ struct DiscussionView: View {
                 .disabled(index + 1 >= threads.count).accessibilityLabel("Next thread")
                 if !excerpt.isEmpty {
                     InsightButton(storyID: story.id, source: excerpt, discussion: true)
-                        .frame(width: 44, height: 44)
                 }
             }.padding(.horizontal).background(.bar)
         }
@@ -305,7 +309,7 @@ private struct CommentBranch: View {
 
     private func toggleCollapse() {
         ClientStyle.tap()
-        withAnimation(reduceMotion ? nil : ClientStyle.motion) { isCollapsed.toggle() }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) { isCollapsed.toggle() }
     }
 
     private var orderedChildren: [Comment] {
@@ -349,11 +353,14 @@ private struct CommentBranch: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("comment-header-\(comment.id)")
+                .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
                 .accessibilityHint(isCollapsed ? "Expand comment" : "Collapse comment")
             }
             if !isCollapsed {
                 if comment.isVisible, let text = comment.text {
-                    HTMLTextView(html: text, isOffline: isOffline)
+                    HTMLTextView(html: text, isOffline: isOffline, collapse: toggleCollapse)
+                        .accessibilityIdentifier("comment-body-\(comment.id)")
                 } else {
                     Text(comment.deleted == true ? "[deleted]" : "[dead]")
                         .font(.caption).foregroundColor(.secondary)
@@ -488,6 +495,7 @@ private struct CommentBranch: View {
 private struct HTMLTextView: UIViewRepresentable {
     let html: String
     var isOffline = false
+    var collapse: (() -> Void)?
     @Environment(\.openURL) private var openURL
 
     func makeUIView(context: Context) -> UITextView {
@@ -498,6 +506,14 @@ private struct HTMLTextView: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator
+        if collapse != nil {
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapBody))
+            tap.delegate = context.coordinator
+            tap.cancelsTouchesInView = false
+            // Collapse on the first tap. Long press still selects text.
+            view.addGestureRecognizer(tap)
+            view.accessibilityHint = "Tap to collapse this comment and its replies."
+        }
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
     }
@@ -514,39 +530,42 @@ private struct HTMLTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.openURL = openURL
+        coordinator.collapse = collapse
         guard coordinator.html != html || coordinator.isOffline != isOffline ||
                 coordinator.sizeCategory != sizeCategory else { return }
         coordinator.html = html
         coordinator.sizeCategory = sizeCategory
         coordinator.isOffline = isOffline
-        let renderedHTML = ReaderHTMLSanitizer.sanitize(html, allowRemoteImages: !isOffline)
-        let source = (try? NSAttributedString(
-            data: Data(renderedHTML.utf8),
-            options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
-            documentAttributes: nil
-        )) ?? NSAttributedString(string: html)
         let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
-        let result = NSMutableAttributedString(attributedString: source)
-        let range = NSRange(location: 0, length: source.length)
-        result.addAttribute(.foregroundColor, value: UIColor.label, range: range)
-        source.enumerateAttribute(.font, in: range) { value, run, _ in
-            let traits = (value as? UIFont)?.fontDescriptor.symbolicTraits ?? []
-            let base = traits.contains(.traitMonoSpace)
-                ? UIFont.monospacedSystemFont(ofSize: body.pointSize, weight: .regular)
-                : body
-            let emphasis = traits.intersection([.traitBold, .traitItalic])
-            let descriptor = base.fontDescriptor.withSymbolicTraits(
-                base.fontDescriptor.symbolicTraits.union(emphasis)
-            ) ?? base.fontDescriptor
-            result.addAttribute(.font, value: UIFont(descriptor: descriptor, size: body.pointSize), range: run)
-        }
-        view.attributedText = result
+        view.attributedText = CommentText.render(html, font: body, offline: isOffline)
         view.invalidateIntrinsicContentSize()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL, isOffline: isOffline) }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
+        var collapse: (() -> Void)?
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let view = gesture.view as? UITextView, view.selectedRange.length == 0 else { return false }
+            if let range = view.characterRange(at: touch.location(in: view)) {
+                let index = view.offset(from: view.beginningOfDocument, to: range.start)
+                if index >= 0, index < view.textStorage.length,
+                   view.textStorage.attribute(.link, at: index, effectiveRange: nil) != nil { return false }
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other is UITapGestureRecognizer
+        }
+
+        @objc func tapBody(_ tap: UITapGestureRecognizer) {
+            guard let view = tap.view as? UITextView, view.selectedRange.length == 0 else { return }
+            collapse?()
+        }
+
         var html: String?
         var sizeCategory: ContentSizeCategory?
         var openURL: OpenURLAction
@@ -571,5 +590,71 @@ extension Comment {
     func isNew(since baseline: Date?) -> Bool {
         guard id > 0, isVisible, let baseline, let time else { return false }
         return TimeInterval(time) > baseline.timeIntervalSince1970
+    }
+}
+
+// HN sends HTML fragments with optional closing paragraph tags. UIKit's HTML
+// importer can run the main loop again during layout. Parse the small HN
+// vocabulary synchronously without WebKit or remote resource loads.
+final class CommentText: NSObject, XMLParserDelegate {
+    private let output = NSMutableAttributedString(string: "")
+    private var attributes: [NSAttributedString.Key: Any]
+    private var stack: [[NSAttributedString.Key: Any]] = []
+    private let offline: Bool
+    private var paragraph = false
+
+    private init(font: UIFont, offline: Bool) {
+        attributes = [.font: font, .foregroundColor: UIColor.label]
+        self.offline = offline
+    }
+
+    static func render(_ html: String, font: UIFont, offline: Bool) -> NSAttributedString {
+        let renderer = CommentText(font: font, offline: offline)
+        let fragment = ReaderHTMLSanitizer.sanitize(html, allowRemoteImages: false)
+            .replacingOccurrences(of: #"(?i)</?p\s*>"#, with: "<p/>", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)<br\s*>"#, with: "<br/>", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: "\u{00a0}")
+            .replacingOccurrences(of: #"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)"#, with: "&amp;", options: .regularExpression)
+        let parser = XMLParser(data: Data("<root>\(fragment)</root>".utf8))
+        parser.delegate = renderer
+        guard parser.parse() else {
+            let plain = fragment.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+            return NSAttributedString(string: plain, attributes: [.font: font, .foregroundColor: UIColor.label])
+        }
+        return renderer.output
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                qualifiedName: String?, attributes values: [String: String]) {
+        stack.append(attributes)
+        guard let font = attributes[.font] as? UIFont else { return }
+        switch name.lowercased() {
+        case "p": paragraph = output.length > 0
+        case "br": output.append(NSAttributedString(string: "\n", attributes: attributes))
+        case "a":
+            if !offline, let href = values["href"], let url = URL(string: href),
+               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme), url.host != nil {
+                attributes[.link] = url
+            }
+        case "pre", "code":
+            if name == "pre" { paragraph = output.length > 0 }
+            attributes[.font] = UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
+        case "i", "em", "b", "strong":
+            let trait: UIFontDescriptor.SymbolicTraits = ["i", "em"].contains(name) ? .traitItalic : .traitBold
+            if let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(trait)) {
+                attributes[.font] = UIFont(descriptor: descriptor, size: font.pointSize)
+            }
+        default: break
+        }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        if name == "pre" { paragraph = output.length > 0 }
+        if let previous = stack.popLast() { attributes = previous }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        output.append(NSAttributedString(string: (paragraph ? "\n\n" : "") + string, attributes: attributes))
+        paragraph = false
     }
 }

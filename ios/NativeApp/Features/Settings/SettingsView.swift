@@ -87,6 +87,7 @@ private extension Color {
 }
 
 struct SettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("native.appearance") private var appearance = "System"
     @AppStorage("native.storyOpening") private var storyOpening = "Reader"
     @AppStorage("native.didTour") private var didTour = false
@@ -104,9 +105,15 @@ struct SettingsView: View {
                     } label: { Label("Open stories in", systemImage: "safari") }
                 }
                 Section("Look and feel") {
-                    Picker(selection: $appearance) {
-                        ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) }
-                    } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
+                    Toggle(isOn: Binding(
+                        get: { appearance == "Dark" || (appearance == "System" && colorScheme == .dark) },
+                        set: { appearance = $0 ? "Dark" : "Light" }
+                    )) { Label("Dark mode", systemImage: "moon.fill") }
+                    .accessibilityIdentifier("dark-mode")
+                    Toggle(isOn: Binding(
+                        get: { appearance == "System" },
+                        set: { appearance = $0 ? "System" : (colorScheme == .dark ? "Dark" : "Light") }
+                    )) { Label("Use system appearance", systemImage: "circle.lefthalf.filled") }
                     Toggle(isOn: $haptics) { Label("Haptic feedback", systemImage: "waveform") }
                 }
                 Section("Your Hacker Client") {
