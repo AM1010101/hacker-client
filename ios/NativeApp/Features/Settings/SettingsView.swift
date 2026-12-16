@@ -104,6 +104,14 @@ struct SettingsView: View {
                         Text("Original site").tag("Original site")
                     } label: { Label("Open stories in", systemImage: "safari") }
                 }
+                Section("AI") {
+                    NavigationLink {
+                        PromptEditor(title: "Article prompt", key: "ai.articlePrompt", standard: ReadingAssistant.articlePrompt)
+                    } label: { Label("Article summary prompt", systemImage: "doc.text") }
+                    NavigationLink {
+                        PromptEditor(title: "Comments prompt", key: "ai.commentsPrompt", standard: ReadingAssistant.commentsPrompt)
+                    } label: { Label("Comments summary prompt", systemImage: "bubble.left.and.bubble.right") }
+                }
                 Section("Look and feel") {
                     Toggle(isOn: Binding(
                         get: { appearance == "Dark" || (appearance == "System" && colorScheme == .dark) },
@@ -135,6 +143,38 @@ struct SettingsView: View {
                     Button { didTour = false } label: { Label("Replay welcome tour", systemImage: "play.circle") }
                 }
             }.navigationTitle("Settings")
+        }
+    }
+}
+
+private struct PromptEditor: View {
+    let title: String
+    let key: String
+    let standard: String
+    @State private var draft: String
+
+    init(title: String, key: String, standard: String) {
+        self.title = title
+        self.key = key
+        self.standard = standard
+        _draft = State(initialValue: ReadingAssistant.prompt(UserDefaults.standard.string(forKey: key) ?? "", default: standard))
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextEditor(text: $draft).frame(minHeight: 160).accessibilityLabel(title)
+            } footer: {
+                Text("Tell Apple Intelligence what to focus on, how long to be and which style to use. Up to 1,000 characters.")
+            }
+            Button("Reset to default") { draft = standard }.disabled(draft == standard)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        // Saved on leaving, so an open story doesn't start a new summary on every keystroke.
+        .onDisappear {
+            let text = ReadingAssistant.prompt(draft, default: standard)
+            UserDefaults.standard.set(text == standard ? "" : text, forKey: key)
         }
     }
 }

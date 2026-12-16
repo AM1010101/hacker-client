@@ -10,6 +10,7 @@ enum CommentSort: String, CaseIterable, Identifiable {
 
 struct DiscussionView: View {
     let story: Story
+    let isActive: Bool
     let isOffline: Bool
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var offline: OfflineSnapshotManager
@@ -25,8 +26,9 @@ struct DiscussionView: View {
 
     private let client = HackerNewsClient()
 
-    init(story: Story, isOffline: Bool = false) {
+    init(story: Story, isActive: Bool, isOffline: Bool = false) {
         self.story = story
+        self.isActive = isActive
         self.isOffline = isOffline
         _currentStory = State(initialValue: story)
     }
@@ -35,12 +37,7 @@ struct DiscussionView: View {
         CommentSort(rawValue: sortRawValue) ?? .hackerNews
     }
 
-    @State private var query = ""
     private var orderedComments: [Comment] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let comments = term.isEmpty ? self.comments : self.comments.filter {
-            $0.by?.localizedStandardContains(term) == true || $0.text?.localizedStandardContains(term) == true
-        }
         switch sort {
         case .hackerNews: return comments
         case .newest: return comments.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
@@ -49,10 +46,9 @@ struct DiscussionView: View {
     }
 
     @State private var baseline: Date?
-    @State private var currentThread: Int?
     @State private var recordedVisit = false
 
-    @State private var excerpt = ""
+    @EnvironmentObject private var sources: StorySources
     private var sample: String {
         comments.lazy.filter { $0.isVisible && $0.id > 0 }.compactMap(\.text).prefix(20)
             .map { html in
@@ -70,27 +66,23 @@ struct DiscussionView: View {
     }
 
     var body: some View {
-        let threads = orderedComments
-        ScrollViewReader { proxy in
-            threadList(threads).safeAreaInset(edge: .bottom) { threadControls(proxy, threads: threads) }
-        }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Top-level comments or authors")
-        .navigationTitle("Discussion")
-        .navigationBarTitleDisplayMode(.inline)
+        threadList(orderedComments)
         .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                ShareButton(items: shareItems)
-                Button {
-                    Task { await refresh() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+            if isActive {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    ShareButton(items: shareItems)
+                    Button {
+                        Task { await refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(isLoading)
                 }
-                .disabled(isLoading)
             }
         }
         .refreshable { await refresh() }
-        .task { await refresh() }
-        .onChange(of: comments) { _ in excerpt = sample }
+        .task { if comments.isEmpty { await refresh() } }
+        .onChange(of: comments) { _ in sources.comments = sample }
         .onChange(of: offline.comments(for: story.id)) { latestComments in
             if isOffline { comments = latestComments }
         }
@@ -158,34 +150,39 @@ struct DiscussionView: View {
                 }
                 .padding(.vertical, 4)
                 Divider()
-                HStack {
+                HStack(spacing: 8) {
                     Text("Comments (\(currentStory.descendants ?? comments.count))")
                     Spacer()
-                    if isOffline {
-                        EmptyView()
-                    } else if account.isSignedIn {
-                        Button("Add comment") { showComposer = true }
-                    } else {
-                        Button("Sign in") { showAccount = true }
-                    }
                     if isLoading { ProgressView().scaleEffect(0.8) }
+                    Menu {
+                        Picker("Sort comments", selection: $sortRawValue) {
+                            ForEach(CommentSort.allCases) { option in
+                                Text(option.rawValue).tag(option.rawValue)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Sort comments")
+                    .accessibilityValue(sort.rawValue)
+                    .accessibilityIdentifier("comment-sort")
+                    if !isOffline {
+                        Button(account.isSignedIn ? "Add comment" : "Sign in") {
+                            if account.isSignedIn { showComposer = true } else { showAccount = true }
+                        }
+                        .frame(minHeight: 44)
+                    }
                 }
                 .font(.subheadline.weight(.semibold))
-                Picker("Sort", selection: $sortRawValue) {
-                    ForEach(CommentSort.allCases) { option in
-                        Text(option.rawValue).tag(option.rawValue)
-                    }
-                }
-                .pickerStyle(.segmented)
+                .padding(.vertical, -8)
                 if let errorMessage {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(errorMessage).foregroundColor(.secondary)
                         Button("Try again") { Task { await refresh() } }
                             .buttonStyle(.bordered)
                     }
-                }
-                if !query.isEmpty && threads.isEmpty && !comments.isEmpty {
-                    ClientNotice(symbol: "magnifyingglass", title: "No matching threads", detail: "Search the text or author of a top-level comment.")
                 }
                 ForEach(threads) { comment in
                     CommentBranch(
@@ -201,9 +198,6 @@ struct DiscussionView: View {
                         }
                     )
                         .id(comment.id)
-                        .background(GeometryReader { geo in
-                            Color.clear.preference(key: ThreadFrames.self, value: [comment.id: geo.frame(in: .named("threads"))])
-                        })
                         .overlay(alignment: .bottom) { Divider() }
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
@@ -212,45 +206,6 @@ struct DiscussionView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-        }
-        .coordinateSpace(name: "threads")
-        .onPreferenceChange(ThreadFrames.self) { frames in
-            let next = frames.lazy.filter { $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }?.key
-            if currentThread != next { currentThread = next }
-        }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    @ViewBuilder
-    private func threadControls(_ proxy: ScrollViewProxy, threads: [Comment]) -> some View {
-        if !comments.isEmpty {
-            let index = threads.firstIndex { $0.id == currentThread } ?? -1
-            let fresh = threads.filter { $0.isNew(since: baseline) }
-            HStack {
-                Button {
-                    if index > 0 { proxy.scrollTo(threads[index - 1].id, anchor: .top) }
-                } label: { Image(systemName: "chevron.up").frame(width: 44, height: 44) }
-                .disabled(index <= 0).accessibilityLabel("Previous thread")
-                Spacer()
-                if fresh.isEmpty {
-                    Text(index >= 0 ? "\(index + 1) of \(threads.count)" : "Threads").font(.subheadline).monospacedDigit()
-                } else {
-                    Button("\(fresh.count) new") {
-                        if let next = threads.dropFirst(index + 1).first(where: { $0.isNew(since: baseline) }) ?? fresh.first {
-                            proxy.scrollTo(next.id, anchor: .top)
-                        }
-                    }
-                    .accessibilityHint("Jump to the next new top-level comment")
-                }
-                Spacer()
-                Button {
-                    if index + 1 < threads.count { proxy.scrollTo(threads[index + 1].id, anchor: .top) }
-                } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
-                .disabled(index + 1 >= threads.count).accessibilityLabel("Next thread")
-                if !excerpt.isEmpty {
-                    InsightButton(storyID: story.id, source: excerpt, discussion: true)
-                }
-            }.padding(.horizontal).background(.bar)
         }
     }
 
@@ -437,13 +392,6 @@ private struct CommentBranch: View {
                 }
             }
         }
-        .swipeActions(edge: .trailing) {
-            if depth == 0 {
-                Button { toggleCollapse() } label: {
-                    Label(isCollapsed ? "Expand" : "Collapse", systemImage: isCollapsed ? "plus" : "minus")
-                }.tint(.indigo)
-            }
-        }
         .sheet(isPresented: $showReply) {
             CommentComposerView(parentID: comment.id, isReply: true) { text in
                 pendingReplies.append(.pending(author: account.username ?? "", body: text))
@@ -576,13 +524,6 @@ private struct HTMLTextView: UIViewRepresentable {
             openURL(url)
             return false
         }
-    }
-}
-
-private struct ThreadFrames: PreferenceKey {
-    static var defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 

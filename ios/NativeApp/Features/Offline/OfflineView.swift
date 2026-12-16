@@ -98,7 +98,7 @@ private struct OfflineStoryRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            NavigationLink(destination: OfflineStoryDestination(story: story)) {
+            NavigationLink(destination: StoryDestination(story: story, offline: true)) {
                 Text("\(rank). \(story.title)")
                     .multilineTextAlignment(.leading)
                     .foregroundColor(.primary)
@@ -107,7 +107,7 @@ private struct OfflineStoryRow: View {
                 Text("\(story.score ?? 0) points")
                 Text("by \(story.by ?? "unknown")")
                 Spacer()
-                NavigationLink(destination: DiscussionView(story: story, isOffline: true)) {
+                NavigationLink(destination: StoryDestination(story: story, comments: true, offline: true)) {
                     Label("\(story.descendants ?? 0)", systemImage: "text.bubble")
                 }
                 .buttonStyle(.plain)
@@ -118,25 +118,5 @@ private struct OfflineStoryRow: View {
             }
         }
         .padding(.vertical, 4)
-    }
-}
-
-private struct OfflineStoryDestination: View {
-    let story: Story
-    @EnvironmentObject private var offline: OfflineSnapshotManager
-
-    var body: some View {
-        if story.isTextPost || story.webURL == nil {
-            DiscussionView(story: story, isOffline: true)
-        } else if let article = offline.article(for: story.id), let fileURL = offline.articleFileURL(for: story.id) {
-            ReaderView(story: story, offlineHTMLURL: fileURL, offlineTitle: article.title, offlineByline: article.byline, offlinePlainText: article.plainText)
-        } else {
-            VStack(spacing: 12) {
-                Image(systemName: "doc.text.magnifyingglass").font(.largeTitle)
-                Text("The article was not saved in this snapshot.")
-                NavigationLink("Read discussion") { DiscussionView(story: story, isOffline: true) }
-            }
-            .padding().navigationTitle("Offline story")
-        }
     }
 }

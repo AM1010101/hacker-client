@@ -28,6 +28,37 @@ struct HackerNewsClient {
         return DiscussionData(story: story, comments: comments)
     }
 
+    /// Every visible comment and reply, depth first.
+    func fetchThread(story: Story) async throws -> [ThreadComment] {
+        let url = algoliaRoot.appendingPathComponent("items/\(story.id)")
+        let indexed = (try? await get(url, as: ThreadNode.self))?.flattened() ?? []
+        // The search index can trail a busy thread, so walk the live one when much is missing.
+        let expected = story.descendants ?? story.kids?.count ?? 0
+        if !indexed.isEmpty, indexed.count * 10 >= expected * 9 { return indexed }
+        try Task.checkCancellation()
+        do {
+            let latest = try await fetchStory(id: story.id)
+            let live = try await walk(ids: latest.kids ?? [], parent: nil)
+            return live.count >= indexed.count ? live : indexed
+        } catch {
+            if indexed.isEmpty { throw error }
+            return indexed
+        }
+    }
+
+    private func walk(ids: [Int], parent: String?) async throws -> [ThreadComment] {
+        var result: [ThreadComment] = []
+        for comment in try await fetchComments(ids: ids) {
+            if comment.isVisible, let text = comment.text {
+                result.append(ThreadComment(author: comment.by ?? "unknown", parent: parent, html: text))
+            }
+            if let kids = comment.kids, !kids.isEmpty {
+                result += try await walk(ids: kids, parent: comment.by)
+            }
+        }
+        return result
+    }
+
     func fetchComment(id: Int) async throws -> Comment? {
         let url = firebaseRoot.appendingPathComponent("item/\(id).json")
         return try await getOptional(url, as: Comment.self)
@@ -134,4 +165,26 @@ struct HydratedSearchPage {
 struct DiscussionData {
     var story: Story
     var comments: [Comment]
+}
+
+struct ThreadComment: Equatable {
+    var author: String
+    var parent: String?
+    var html: String
+}
+
+struct ThreadNode: Decodable {
+    var author: String?
+    var text: String?
+    var children: [ThreadNode]?
+
+    /// Replies below this node. The node itself is the story or the parent comment.
+    func flattened(isStory: Bool = true) -> [ThreadComment] {
+        (children ?? []).flatMap { child -> [ThreadComment] in
+            let own = child.text.map {
+                [ThreadComment(author: child.author ?? "unknown", parent: isStory ? nil : author, html: $0)]
+            } ?? []
+            return own + child.flattened(isStory: false)
+        }
+    }
 }

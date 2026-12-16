@@ -8,7 +8,7 @@ struct FeedRootView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = false
     @State private var detail: Story?
-    @State private var discussion = false
+    @State private var page: StoryPage = .article
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastHidden: Int?
@@ -62,38 +62,27 @@ struct FeedRootView: View {
 
     private func detailPane(_ story: Story, supportsSplit: Bool) -> some View {
         NavigationStack {
-            Group {
-                if discussion { DiscussionView(story: story) }
-                else { StoryOpeningView(story: story) }
-            }
-            .id(story.id)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        detail = nil
-                        expanded = false
-                    } label: {
-                        Label("Back to feed", systemImage: supportsSplit ? "xmark" : "chevron.backward")
-                    }.keyboardShortcut(.escape, modifiers: [])
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
+            StoryPages(story: story, page: $page)
+                .id(story.id)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button {
+                            detail = nil
+                            expanded = false
+                        } label: {
+                            Label("Back to feed", systemImage: supportsSplit ? "xmark" : "chevron.backward")
+                        }.keyboardShortcut(.escape, modifiers: [])
+                    }
                     if supportsSplit {
-                        Button { expanded.toggle() } label: {
-                            Image(systemName: "sidebar.leading").frame(width: 44, height: 44)
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button { expanded.toggle() } label: {
+                                Image(systemName: "sidebar.leading")
+                            }
+                            .accessibilityLabel(expanded ? "Show feed" : "Hide feed")
+                            .keyboardShortcut("s", modifiers: [.command, .control])
                         }
-                        .accessibilityLabel(expanded ? "Show feed" : "Hide feed")
-                        .keyboardShortcut("s", modifiers: [.command, .control])
                     }
-                    if story.webURL != nil {
-                        Picker("View", selection: $discussion) {
-                            Text("Article").tag(false)
-                            Text("Comments").tag(true)
-                        }.pickerStyle(.segmented).frame(maxWidth: 400)
-                    }
-                }.padding(.horizontal, 10).frame(maxWidth: .infinity).background(.bar)
-            }
+                }
         }
     }
 
@@ -387,7 +376,7 @@ struct FeedRootView: View {
 
     private func selectDetail(_ story: Story, _ comments: Bool) {
         detail = story
-        discussion = comments || story.webURL == nil
+        page = comments || story.webURL == nil ? .comments : .article
         store.history.mark(story.id, read: true)
     }
 }
@@ -482,7 +471,7 @@ struct StoryRow: View {
                 .accessibilityLabel("Open discussion, \(currentStory.descendants ?? 0) comments")
                 .sheet(isPresented: $showDiscussion, onDismiss: { store.history.mark(story.id, read: true) }) {
                     NavigationView {
-                        DiscussionView(story: currentStory)
+                        StoryDestination(story: currentStory, comments: true)
                             .toolbar {
                                 ToolbarItem(placement: .navigationBarLeading) {
                                     Button("Done") { showDiscussion = false }
@@ -519,7 +508,7 @@ struct StoryRow: View {
         }
         .sheet(isPresented: $showStory, onDismiss: { store.history.mark(story.id, read: true) }) {
             NavigationView {
-                StoryOpeningView(story: currentStory)
+                StoryDestination(story: currentStory)
                     .toolbar {
                         ToolbarItem(placement: .navigationBarLeading) {
                             Button("Done") { showStory = false }
@@ -531,17 +520,195 @@ struct StoryRow: View {
     }
 }
 
-private struct StoryOpeningView: View {
+private enum StoryPage: Hashable {
+    case article, comments, ai
+}
+
+struct StoryDestination: View {
     let story: Story
-    @AppStorage("native.storyOpening") private var opening = "Reader"
+    let offline: Bool
+    @State private var page: StoryPage
+
+    init(story: Story, comments: Bool = false, offline: Bool = false) {
+        self.story = story
+        self.offline = offline
+        _page = State(initialValue: comments || story.webURL == nil ? .comments : .article)
+    }
 
     var body: some View {
-        if story.isTextPost || story.webURL == nil {
-            DiscussionView(story: story)
-        } else if opening == "Original site" {
-            ExternalStoryView(story: story)
+        StoryPages(story: story, page: $page, isOffline: offline)
+    }
+}
+
+private struct StoryPages: View {
+    let story: Story
+    @Binding var page: StoryPage
+    var isOffline = false
+    @AppStorage("native.storyOpening") private var opening = "Reader"
+    @EnvironmentObject private var offline: OfflineSnapshotManager
+    @StateObject private var sources = StorySources()
+    @State private var visited: Set<StoryPage> = []
+    @State private var lastPage: StoryPage = .comments
+
+    private var discussion: Bool {
+        page == .comments || (page == .ai && lastPage == .comments)
+    }
+
+    private var pages: [StoryPage] {
+        story.webURL == nil ? [.comments, .ai] : [.article, .comments, .ai]
+    }
+
+    private var source: String { discussion ? sources.comments : sources.article }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Story view", selection: $page) {
+                if story.webURL != nil { Text("Article").tag(StoryPage.article) }
+                Text("Comments").tag(StoryPage.comments)
+                Text("AI").tag(StoryPage.ai)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            Divider()
+            GeometryReader { geometry in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // A plain HStack keeps every visited page's scroll position and collapsed threads.
+                    HStack(spacing: 0) {
+                        ForEach(pages, id: \.self) { target in
+                            pageContent(target)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipped()
+                                .accessibilityHidden(page != target)
+                        }
+                    }
+                    .background(PageScroller(index: pages.firstIndex(of: page) ?? 0, width: geometry.size.width) { index in
+                        if pages.indices.contains(index) { page = pages[index] }
+                    })
+                }
+            }
+        }
+        .environmentObject(sources)
+        .modifier(ReadingSource(source: source))
+        .navigationTitle(page == .ai ? "AI" : page == .comments ? "Discussion" : story.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { select(page) }
+        .onChange(of: page) { select($0) }
+    }
+
+    private func select(_ selected: StoryPage) {
+        visited.insert(selected)
+        guard selected == .ai else { lastPage = selected; return }
+        // AI summarises the article too, so load it even if it hasn't been opened.
+        if story.webURL != nil {
+            visited.insert(.article)
+            if isOffline, offline.article(for: story.id) == nil { sources.articleFailed = true }
+        } else if let text = story.text, sources.article.isEmpty {
+            sources.article = CommentText.render(text, font: .systemFont(ofSize: 17), offline: true).string
+        }
+    }
+
+    // Only load a page once it, or AI which reads it, is selected.
+    @ViewBuilder
+    private func pageContent(_ target: StoryPage) -> some View {
+        if page == target || visited.contains(target) {
+            switch target {
+            case .article: article
+            case .comments: DiscussionView(story: story, isActive: page == .comments, isOffline: isOffline)
+            case .ai: insights
+            }
         } else {
-            ReaderView(story: story)
+            ProgressView()
+        }
+    }
+
+    private var insights: some View {
+        InsightPanel(story: story, isActive: page == .ai, isOffline: isOffline,
+                     hasArticle: story.webURL != nil || story.text?.isEmpty == false)
+    }
+
+    @ViewBuilder
+    private var article: some View {
+        if isOffline {
+            if let article = offline.article(for: story.id), let fileURL = offline.articleFileURL(for: story.id) {
+                ReaderView(story: story, isActive: page == .article, offlineHTMLURL: fileURL, offlineTitle: article.title,
+                           offlineByline: article.byline, offlinePlainText: article.plainText)
+            } else {
+                ClientNotice(symbol: "doc.text.magnifyingglass", title: "Article unavailable",
+                             detail: "The article was not saved in this snapshot. Tap Comments to read the discussion.")
+            }
+        } else if opening == "Original site" {
+            if page == .article {
+                ExternalStoryView(story: story)
+            } else if visited.contains(.ai), sources.article.isEmpty {
+                ReaderView(story: story, isActive: false)
+            }
+        } else {
+            ReaderView(story: story, isActive: page == .article)
+        }
+    }
+}
+
+// Pages the enclosing horizontal ScrollView. SwiftUI's own paging needs iOS 17, and a paged TabView discards distant pages.
+private struct PageScroller: UIViewRepresentable {
+    let index: Int
+    let width: CGFloat
+    let select: (Int) -> Void
+
+    func makeUIView(context: Context) -> Marker { Marker() }
+
+    func updateUIView(_ marker: Marker, context: Context) {
+        marker.select = select
+        marker.move(to: index, width: width, animated: !context.environment.accessibilityReduceMotion)
+    }
+
+    final class Marker: UIView {
+        var select: (Int) -> Void = { _ in }
+        private var index = 0
+        private var width: CGFloat = 0
+        private weak var scroll: UIScrollView?
+        private var observation: NSKeyValueObservation?
+
+        func move(to index: Int, width: CGFloat, animated: Bool) {
+            let resized = width != self.width
+            let changed = index != self.index
+            self.index = index
+            self.width = width
+            if resized { setNeedsLayout() } else if changed { align(animated: animated) }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            guard let found = view as? UIScrollView, found !== scroll else { return }
+            scroll = found
+            found.isPagingEnabled = true
+            observation = found.observe(\.contentOffset) { [weak self] scroll, _ in self?.scrolled(scroll) }
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            align(animated: false)
+        }
+
+        private func align(animated: Bool) {
+            guard let scroll, width > 0, !scroll.isTracking, !scroll.isDecelerating else { return }
+            let target = CGPoint(x: CGFloat(index) * width, y: scroll.contentOffset.y)
+            if abs(scroll.contentOffset.x - target.x) > 0.5 { scroll.setContentOffset(target, animated: animated) }
+        }
+
+        private func scrolled(_ scroll: UIScrollView) {
+            if !scroll.isPagingEnabled { scroll.isPagingEnabled = true }
+            // Ignore offsets changed by rotation or by tapping a tab.
+            guard width > 0, scroll.isTracking || scroll.isDecelerating else { return }
+            let next = Int((scroll.contentOffset.x / width).rounded())
+            guard next != index, next >= 0 else { return }
+            index = next
+            DispatchQueue.main.async { [weak self] in self?.select(next) }
         }
     }
 }
@@ -556,8 +723,6 @@ private struct ExternalStoryView: View {
             Text("Open the original story")
             Button("Open in browser") { if let url = story.webURL { openURL(url) } }
         }
-        .navigationTitle(story.title)
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear { if let url = story.webURL { openURL(url) } }
     }
 }

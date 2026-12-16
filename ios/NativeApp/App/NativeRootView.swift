@@ -181,10 +181,10 @@ private struct WelcomeTour: View {
                         Label("Bookmarks stay on this device. Upvotes go to your Hacker News account. iCloud sync isn’t available yet.", systemImage: "icloud.slash")
                             .font(.callout)
                     } else if page == 2 {
-                        Text(ReadingAssistant.available ? "Tap Summary in an article or discussion, then ask a question." : "Tap Excerpts in an article or discussion to preview the original text.")
+                        Text(ReadingAssistant.available ? "Tap AI for summaries of the article and comments, then ask a question." : "Tap AI to see excerpts from the article and comments.")
                             .font(.callout).foregroundColor(.secondary)
                     } else {
-                        Label("Use the arrows to skip between threads. Look for New when you come back.", systemImage: "arrow.up.arrow.down")
+                        Label("Swipe between the article, comments and AI. New comments are marked when you return.", systemImage: "arrow.left.arrow.right")
                             .font(.callout)
                     }
                 }

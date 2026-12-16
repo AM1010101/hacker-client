@@ -887,6 +887,25 @@ final class ReadingAssistantTests: XCTestCase {
         XCTAssertEqual(ReadingAssistant.excerpts(sample, discussion: true), ["First\nsecond line", "Next"])
     }
 
+    func testChunksKeepEveryCharacter() {
+        let pieces = [String(repeating: "a", count: 2500), "short", "", String(repeating: "b", count: 900)]
+        let chunks = ReadingAssistant.chunks(pieces, limit: 1000)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= 1000 })
+        XCTAssertEqual(chunks.joined().replacingOccurrences(of: "\n---\n", with: ""), pieces.joined())
+    }
+
+    func testThreadKeepsNestedReplies() throws {
+        let json = #"{"author":"op","children":[{"author":"a","text":"one","children":[{"author":null,"text":null,"children":[{"author":"c","text":"deep","children":[]}]},{"author":"b","text":"two","children":[]}]}]}"#
+        let thread = try JSONDecoder().decode(ThreadNode.self, from: Data(json.utf8)).flattened()
+        XCTAssertEqual(thread.map(\.html), ["one", "deep", "two"])
+        XCTAssertEqual(thread.map(\.parent), [nil, nil, "a"])
+    }
+
+    func testRelevantCommentsMatchTheQuestion() {
+        let picked = ReadingAssistant.relevant(["About cats", "Battery life is poor", "Nothing"], to: "How is the battery?", limit: 100)
+        XCTAssertEqual(picked, "Battery life is poor")
+    }
+
     func testLongArticlePreviewIsBounded() {
         let paragraph = String(repeating: "a", count: 401)
         let result = ReadingAssistant.excerpts(Array(repeating: paragraph, count: 8).joined(separator: "\n"), discussion: false)

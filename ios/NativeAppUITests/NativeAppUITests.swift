@@ -159,15 +159,44 @@ final class NativeAppReadingUITests: XCTestCase {
         }
         try XCTSkipUnless(target != nil, "No active discussion visible")
         target?.tap()
-        let next = app.buttons["Next thread"]
-        XCTAssertTrue(next.waitForExistence(timeout: 20))
-        let assistant = app.buttons["reading-assistant"]
-        XCTAssertTrue(assistant.waitForExistence(timeout: 5))
-        assistant.tap()
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
-
+        let tabs = app.segmentedControls
+        let comments = tabs.buttons["Comments"]
+        let ai = tabs.buttons["AI"]
+        XCTAssertTrue(comments.waitForExistence(timeout: 8))
+        XCTAssertTrue(comments.isSelected)
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
         let bodies = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'comment-body-'"))
+        XCTAssertTrue(bodies.firstMatch.waitForExistence(timeout: 25))
+        // On iPad the feed sits beside the story, so swipe inside the story pane.
+        func swipeStory(from start: CGFloat, to end: CGFloat) {
+            let strip = tabs.firstMatch
+            let below = CGVector(dx: 0, dy: 300)
+            strip.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5)).withOffset(below)
+                .press(forDuration: 0.05, thenDragTo: strip.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.5)).withOffset(below),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        swipeStory(from: 0.85, to: 0.15)
+        XCTAssertTrue(app.staticTexts["From the comments"].waitForExistence(timeout: 5))
+        XCTAssertTrue(ai.isSelected)
+        swipeStory(from: 0.15, to: 0.85)
+        XCTAssertTrue(comments.isSelected)
+        let article = tabs.buttons["Article"]
+        if article.exists {
+            swipeStory(from: 0.15, to: 0.85)
+            XCTAssertTrue(article.isSelected)
+            comments.tap()
+            XCTAssertTrue(comments.isSelected)
+            // Switching pages must keep the loaded discussion instead of fetching it again.
+            XCTAssertTrue(bodies.firstMatch.waitForExistence(timeout: 1))
+        }
+        let sort = app.buttons["comment-sort"]
+        XCTAssertFalse(tabs.buttons["Newest"].exists)
+        sort.tap()
+        app.buttons["Newest"].tap()
+        XCTAssertEqual(sort.value as? String, "Newest")
+        sort.tap()
+        app.buttons["HN order"].tap()
+        XCTAssertEqual(sort.value as? String, "HN order")
         var body = bodies.allElementsBoundByIndex.first { $0.isHittable }
         for _ in 0..<4 where body == nil {
             app.swipeUp()
@@ -185,6 +214,6 @@ final class NativeAppReadingUITests: XCTestCase {
         for _ in 0..<8 { app.swipeUp(velocity: .fast) }
         for _ in 0..<4 { app.swipeDown(velocity: .fast) }
         XCTAssertEqual(app.state, .runningForeground)
-        XCTAssertTrue(next.isHittable)
+        XCTAssertTrue(comments.isSelected)
     }
 }
