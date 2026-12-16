@@ -11,6 +11,23 @@ final class NativeAppAccessibilityUITests: XCTestCase {
     }
 
     @MainActor
+    func testWelcomeTourNavigation() {
+        app.launchArguments = ["-native.didTour", "NO"]
+        app.launch()
+        let next = app.buttons["Continue"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        next.tap()
+        app.buttons["Back"].tap()
+        for title in ["Read without a signal", "Keep your favourites", "Ask on your device"] {
+            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 3))
+            next.tap()
+        }
+        XCTAssertTrue(app.staticTexts["Join the conversation"].waitForExistence(timeout: 3))
+        app.buttons["Start reading"].tap()
+        XCTAssertTrue(app.buttons["tab-feeds"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testWelcomeCanBeSkipped() {
         app.launchArguments = ["-native.didTour", "NO"]
         app.launch()

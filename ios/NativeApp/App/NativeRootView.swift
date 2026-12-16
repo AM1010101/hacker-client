@@ -130,11 +130,21 @@ private struct WelcomeTour: View {
     let finish: () -> Void
     @State private var page = 0
     @AppStorage("native.unreadOnly") private var unread = false
+    private struct Step {
+        let artwork: String
+        let title: String
+        let detail: String
+    }
+
     private let steps = [
-        ("newspaper.fill", "Make the feed yours", "Swipe right to save a story. Swipe left to hide it or change its read status. The feed menu lets you bring hidden stories back."),
-        ("bubble.left.and.bubble.right.fill", "Pick up the conversation", "Tap the comment count to open a discussion. Use the arrows to skip between threads. On your next online visit, tap the new count to jump to fresh top-level comments."),
-        ("sparkles", "Ask about a story", "Tap the sparkles in Reader for a summary, questions or tags. In discussions, explore the tone of a sample of comments. Try saying “Siri, ask Hacker Client about this story” with the story open."),
-        ("bookmark.fill", "Build a reading list", "Find bookmarks by title, author, domain or tag in Saved. Use Offline to download stories before a trip. On a wide iPad, keep the feed beside the story.")
+        Step(artwork: "TourOffline", title: "Read without a signal",
+             detail: "Before you head out, open Offline and tap Download snapshot. When the download finishes, you can read saved articles and comments even in airplane mode."),
+        Step(artwork: "TourCloud", title: "Keep your favourites",
+             detail: "Swipe right on a story to bookmark it. Find it again in Saved by searching for a title, author or tag."),
+        Step(artwork: "TourChip", title: "Ask on your device",
+             detail: "Tap the sparkles in Reader to summarise an article, suggest tags or ask a question. In a discussion, explore where commenters agree and disagree."),
+        Step(artwork: "TourCommunity", title: "Join the conversation",
+             detail: "Sign in to Hacker News in Settings to upvote stories and comments. Tap a story’s comment count to join the discussion, then tap Reply under a comment to answer it directly.")
     ]
 
     var body: some View {
@@ -142,23 +152,31 @@ private struct WelcomeTour: View {
             HStack {
                 Text("Hacker Client").font(.headline)
                 Spacer()
-                Button("Skip", action: finish)
+                if page < steps.count - 1 { Button("Skip", action: finish).frame(minHeight: 44) }
             }
             ProgressView(value: Double(page + 1), total: Double(steps.count))
                 .accessibilityLabel("Step \(page + 1) of \(steps.count)")
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Image(systemName: steps[page].0)
-                        .font(.system(size: 46)).foregroundStyle(.orange)
-                        .frame(width: 96, height: 96)
-                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 25))
+                    Image(steps[page].artwork)
+                        .renderingMode(.original)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 420)
+                        .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
-                    Text(steps[page].1).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(steps[page].2).font(.title3).lineSpacing(4)
-                    if page == 0 { Toggle("Show unread stories only", isOn: $unread) }
-                    if page == 2 {
-                        Text(ReadingAssistant.available ? "Apple Intelligence is ready. Responses are generated on this device." : ReadingAssistant.unavailable)
+                    Text(steps[page].title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(steps[page].detail).font(.title3).lineSpacing(4)
+                    if page == 1 {
+                        Toggle("Show unread stories only", isOn: $unread)
+                        Label("Bookmarks stay on this device. Upvotes go to your Hacker News account. iCloud sync isn’t available yet.", systemImage: "icloud.slash")
+                            .font(.callout)
+                    } else if page == 2 {
+                        Text(ReadingAssistant.available ? "Apple Intelligence runs locally. With a story open, try saying “Siri, ask Hacker Client about this story.”" : ReadingAssistant.unavailable)
                             .font(.callout).foregroundColor(.secondary)
+                    } else {
+                        Label("Use the arrows to skip between threads. Look for New when you come back.", systemImage: "arrow.up.arrow.down")
+                            .font(.callout)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
