@@ -4,6 +4,7 @@ struct SearchView: View {
     @State private var query = ""
     @State private var stories: [Story] = []
     @State private var isLoading = false
+    @State private var completedSearch = false
     @State private var page = 0
     @State private var hasMore = false
     @State private var errorMessage: String?
@@ -29,6 +30,7 @@ struct SearchView: View {
                             debounceTask?.cancel()
                             requestID += 1
                             let currentRequestID = requestID
+                            completedSearch = false
                             stories = []
                             page = 0
                             hasMore = false
@@ -47,7 +49,12 @@ struct SearchView: View {
                             Task { await search(nextPage: false, requestID: currentRequestID) }
                         }
                 }
-                if let errorMessage { Text(errorMessage).foregroundColor(.red) }
+                if let errorMessage {
+                    Text(errorMessage).foregroundColor(.red)
+                    Button("Retry") {
+                        Task { await search(nextPage: hasMore, requestID: requestID) }
+                    }
+                }
                 ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
                     StoryRow(story: story, rank: index + 1)
                         .onAppear {
@@ -56,15 +63,16 @@ struct SearchView: View {
                             }
                         }
                 }
-                if hasMore && !isLoading {
+                if hasMore && !isLoading && errorMessage == nil {
                     Button("Load more results") { Task { await search(nextPage: true, requestID: requestID) } }
                         .frame(maxWidth: .infinity)
                 }
                 if isLoading { ProgressView().frame(maxWidth: .infinity) }
-                if !isLoading && !query.isEmpty && stories.isEmpty && errorMessage == nil && !hasMore {
+                if completedSearch && !isLoading && stories.isEmpty && errorMessage == nil && !hasMore {
                     Text("No stories found.").foregroundColor(.secondary)
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .listStyle(.plain)
             .navigationTitle("Search")
         }
@@ -74,7 +82,7 @@ struct SearchView: View {
     @MainActor
     private func search(nextPage: Bool, requestID: Int) async {
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return }
+        guard requestID == self.requestID, !normalized.isEmpty else { return }
         if nextPage {
             guard !isLoading, hasMore else { return }
         }
@@ -85,8 +93,12 @@ struct SearchView: View {
             let requestedPage = nextPage ? page : 0
             let response = try await client.searchStories(normalized, page: requestedPage)
             guard requestID == self.requestID, normalized == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            if nextPage { stories.append(contentsOf: response.stories) }
-            else { stories = response.stories }
+            var seen = Set<Int>()
+            if nextPage { seen = Set(stories.map(\.id)) }
+            let unique = response.stories.filter { seen.insert($0.id).inserted }
+            if nextPage { stories.append(contentsOf: unique) }
+            else { stories = unique }
+            completedSearch = true
             page = response.page + 1
             hasMore = page < response.pageCount
         } catch {

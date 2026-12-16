@@ -52,6 +52,7 @@ struct FeedRootView: View {
                 .onChange(of: store.selectedFeed) { feed in
                     guard let id = store.scrollAnchors[feed], store.stories.contains(where: { $0.id == id }) else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        guard store.selectedFeed == feed else { return }
                         scrollProxy.scrollTo(id, anchor: .top)
                     }
                 }
@@ -162,6 +163,7 @@ struct StoryRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Open discussion, \(currentStory.descendants ?? 0) comments")
                 .sheet(isPresented: $showDiscussion) {
                     NavigationView {
                         DiscussionView(story: currentStory)
@@ -183,12 +185,14 @@ struct StoryRow: View {
                 .accessibilityLabel(store.bookmarkedIDs.contains(currentStory.id) ? "Remove saved story" : "Save story")
             }
         }
+        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity)
         .padding(.vertical, 5)
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
             Button("OK", role: .cancel) { voteError = nil }
         } message: { Text(voteError ?? "Please try again.") }
         .sheet(isPresented: $showAccount) {
-            NavigationView { AccountView() }.environmentObject(account)
+            NavigationStack { AccountView() }.environmentObject(account)
         }
         .sheet(isPresented: $showStory) {
             NavigationView {

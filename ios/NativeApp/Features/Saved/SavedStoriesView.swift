@@ -3,22 +3,34 @@ import SwiftUI
 struct SavedStoriesView: View {
     @EnvironmentObject private var store: AppStore
 
+    @State private var filter = ""
+
     private var stories: [Story] {
-        store.bookmarks.values.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
+        let term = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.bookmarks.values.filter { story in
+            term.isEmpty || story.title.localizedStandardContains(term)
+                || story.by?.localizedStandardContains(term) == true
+                || story.sourceDomain?.localizedStandardContains(term) == true
+        }.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
     }
 
     var body: some View {
         NavigationView {
+            let matches = stories
             List {
-                if stories.isEmpty {
+                if store.bookmarkedIDs.isEmpty {
                     Text("Stories you save will appear here.").foregroundColor(.primary)
+                } else if matches.isEmpty {
+                    Text("No matching saved stories.").foregroundColor(.secondary)
+                    Button("Clear filter") { filter = "" }
                 }
-                ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
+                ForEach(Array(matches.enumerated()), id: \.element.id) { index, story in
                     StoryRow(story: story, rank: index + 1)
                 }
             }
             .listStyle(.plain)
             .navigationTitle("Saved Stories")
+            .searchable(text: $filter, prompt: "Title, author or domain")
         }
         .navigationViewStyle(.stack)
     }

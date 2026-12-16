@@ -23,6 +23,10 @@ on:
 
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +39,7 @@ jobs:
         run: npm test
       - name: Build Release and test the native iOS app
         run: |
-          simulator_id="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; runtimes=json.load(sys.stdin)["devices"].values(); print(next(d["udid"] for runtime in runtimes for d in runtime if d["isAvailable"] and d["name"].startswith("iPhone")))')"
+          simulator_id="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; runtimes=json.load(sys.stdin)["devices"].values(); print(next(d["udid"] for runtime in runtimes for d in runtime if d["isAvailable"] and d["name"].startswith("${{ matrix.device }}")))')"
           derived_data_path="$RUNNER_TEMP/NativeAppDerivedData"
           xcodebuild build \
             -project ios/NativeApp.xcodeproj \
@@ -71,6 +75,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-ios-test-attachments
+          name: native-ios-test-attachments-${{ matrix.device }}
           path: ${{ runner.temp }}/NativeAppTestAttachments
           if-no-files-found: ignore

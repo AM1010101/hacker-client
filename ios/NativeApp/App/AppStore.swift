@@ -67,7 +67,8 @@ final class AppStore: ObservableObject {
     }
 
     func loadFeed(refresh: Bool) async {
-        var state = feedStates[selectedFeed] ?? FeedState()
+        let previous = feedStates[selectedFeed] ?? FeedState()
+        var state = previous
         guard !state.isLoading else { return }
         state.isLoading = true
         state.errorMessage = nil
@@ -110,10 +111,12 @@ final class AppStore: ObservableObject {
             let page = Array(state.ids[state.nextIndex..<end])
             let loaded = try await client.fetchStories(ids: page)
             loaded.forEach(upsertStory)
-            state.storyIDs.append(contentsOf: loaded.map(\.id))
+            var seen = Set(state.storyIDs)
+            state.storyIDs.append(contentsOf: loaded.map(\.id).filter { seen.insert($0).inserted })
             state.nextIndex = end
             feedStates[feed] = state
         } catch {
+            state = previous
             state.errorMessage = error.localizedDescription
             feedStates[feed] = state
         }

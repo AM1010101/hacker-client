@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class NativeAppAccessibilityUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -24,6 +25,29 @@ final class NativeAppAccessibilityUITests: XCTestCase {
         app.buttons["tab-feeds"].tap()
         app.buttons["tab-feeds"].tap()
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
+    }
+
+    @MainActor
+    func testTabletLandscapeNavigation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        app.launch()
+        device.orientation = .landscapeLeft
+        let landscape = NSPredicate { object, _ in
+            guard let window = object as? XCUIApplication else { return false }
+            return window.frame.width > window.frame.height
+        }
+        let rotated = XCTNSPredicateExpectation(predicate: landscape, object: app)
+        wait(for: [rotated], timeout: 10)
+        for id in ["tab-saved", "tab-search", "tab-feeds"] {
+            let tab = app.buttons[id]
+            XCTAssertTrue(tab.waitForExistence(timeout: 5))
+            XCTAssertTrue(tab.isHittable)
+            tab.tap()
+            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == YES"), object: tab)
+            wait(for: [selected], timeout: 5)
+        }
     }
 
     @MainActor

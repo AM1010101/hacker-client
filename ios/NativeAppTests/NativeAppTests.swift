@@ -79,6 +79,33 @@ final class HackerNewsClientTests: XCTestCase {
 
 final class FeedRefreshTests: XCTestCase {
     @MainActor
+    func testFailedRefreshKeepsStoriesAndCanRecover() async throws {
+        let responses = [
+            "/v0/topstories.json": Data("[101]".utf8),
+            "/v0/item/101.json": try Data(contentsOf: fixtureURL("story", extension: "json"))
+        ]
+        FixtureURLProtocol.reset(responses: responses)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("bookmarks.sqlite"))
+        let store = AppStore(client: HackerNewsClient(session: fixtureSession()), database: database)
+        await store.select(.top)
+        XCTAssertEqual(store.stories.map(\.id), [101])
+
+        FixtureURLProtocol.reset()
+        await store.loadFeed(refresh: true)
+        XCTAssertNotNil(store.errorMessage)
+        XCTAssertFalse(store.isLoading)
+        XCTAssertEqual(store.stories.map(\.id), [101])
+        XCTAssertFalse(store.hasMoreContent)
+
+        FixtureURLProtocol.reset(responses: responses)
+        await store.loadFeed(refresh: true)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(store.stories.map(\.id), [101])
+    }
+
+    @MainActor
     func testRefreshingFeedReplacesStoryWithCurrentReplyCount() async throws {
         FixtureURLProtocol.reset(
             responses: ["/v0/topstories.json": Data("[101]".utf8)],

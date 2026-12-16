@@ -79,10 +79,10 @@ struct DiscussionView: View {
                         Label("\(currentStory.descendants ?? comments.count)", systemImage: "text.bubble")
                         if !isOffline {
                             Button { store.toggleBookmark(currentStory) } label: {
-                                Image(systemName: store.bookmarks[currentStory.id] == nil ? "bookmark" : "bookmark.fill")
+                                Image(systemName: !store.bookmarkedIDs.contains(currentStory.id) ? "bookmark" : "bookmark.fill")
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(store.bookmarks[currentStory.id] == nil ? "Save story" : "Remove saved story")
+                            .accessibilityLabel(!store.bookmarkedIDs.contains(currentStory.id) ? "Save story" : "Remove saved story")
                         }
                     }
                     .font(.caption)
@@ -170,7 +170,7 @@ struct DiscussionView: View {
                 .environmentObject(account)
         }
         .sheet(isPresented: $showAccount) {
-            NavigationView { AccountView() }.environmentObject(account)
+            NavigationStack { AccountView() }.environmentObject(account)
         }
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
             Button("OK", role: .cancel) { voteError = nil }
@@ -341,7 +341,7 @@ private struct CommentBranch: View {
                 .environmentObject(account)
         }
         .sheet(isPresented: $showAccount) {
-            NavigationView { AccountView() }.environmentObject(account)
+            NavigationStack { AccountView() }.environmentObject(account)
         }
         .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
             Button("OK", role: .cancel) { voteError = nil }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum NativeTab: String, CaseIterable, Hashable {
     case feeds
@@ -80,6 +81,7 @@ struct NativeRootView: View {
                     if selectedTab == tab {
                         if tab == .feeds { store.requestFeedScrollToTop() }
                     } else {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                         selectedTab = tab
                     }
                 } label: {
@@ -88,6 +90,9 @@ struct NativeRootView: View {
                             .font(.system(size: 21, weight: .regular))
                         Text(tab.title)
                             .font(.caption)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
