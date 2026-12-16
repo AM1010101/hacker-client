@@ -43,6 +43,16 @@ struct DiscussionView: View {
         }
     }
 
+    @State private var baseline: Date?
+    @State private var currentThread: Int?
+    @State private var recordedVisit = false
+
+    private var sample: String {
+        comments.lazy.filter { $0.isVisible && $0.id > 0 }.compactMap(\.text).prefix(20)
+            .map { String($0.prefix(400)).replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression) }
+            .joined(separator: "\n---\n")
+    }
+
     private var shareItems: [Any] {
         var items: [Any] = []
         if let url = story.webURL { items.append(url) }
@@ -51,6 +61,48 @@ struct DiscussionView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            threadList.safeAreaInset(edge: .bottom) { threadControls(proxy) }
+        }
+        .navigationTitle("Discussion")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ShareButton(items: shareItems)
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(isLoading)
+            }
+        }
+        .refreshable { await refresh() }
+        .task { await refresh() }
+        .onChange(of: offline.comments(for: story.id)) { latestComments in
+            if isOffline { comments = latestComments }
+        }
+        .onChange(of: offline.stories().first(where: { $0.id == story.id })) { latest in
+            if isOffline, let latest { currentStory = latest }
+        }
+        .sheet(isPresented: $showComposer) {
+            CommentComposerView(parentID: currentStory.id, isReply: false) { text in
+                let count = currentStory.descendants ?? comments.count
+                comments.append(.pending(author: account.username ?? "", body: text))
+                currentStory.descendants = count + 1
+                store.upsertStory(currentStory)
+            }
+                .environmentObject(account)
+        }
+        .sheet(isPresented: $showAccount) {
+            NavigationStack { AccountView() }.environmentObject(account)
+        }
+        .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
+            Button("OK", role: .cancel) { voteError = nil }
+        } message: { Text(voteError ?? "Please try again.") }
+    }
+
+    private var threadList: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
@@ -113,11 +165,16 @@ struct DiscussionView: View {
                         storyID: currentStory.id,
                         sort: sort,
                         depth: 0,
+                        baseline: baseline,
                         isOffline: isOffline,
                         onReplyPosted: {
                             currentStory.descendants = (currentStory.descendants ?? comments.count) + 1
                         }
                     )
+                        .id(comment.id)
+                        .background(GeometryReader { geo in
+                            Color.clear.preference(key: ThreadFrames.self, value: [comment.id: geo.frame(in: .named("threads"))])
+                        })
                         .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
                 }
                 if comments.isEmpty && !isLoading && errorMessage == nil {
@@ -138,43 +195,47 @@ struct DiscussionView: View {
                 }
             }
         }
+        .coordinateSpace(name: "threads")
+        .onPreferenceChange(ThreadFrames.self) { frames in
+            currentThread = frames.filter { $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }?.key
+        }
         .listStyle(.insetGrouped)
-        .navigationTitle("Discussion")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                ShareButton(items: shareItems)
+    }
+
+    @ViewBuilder
+    private func threadControls(_ proxy: ScrollViewProxy) -> some View {
+        if !comments.isEmpty {
+            let excerpt = sample
+            let threads = orderedComments
+            let index = threads.firstIndex { $0.id == currentThread } ?? -1
+            let fresh = threads.filter { $0.isNew(since: baseline) }
+            HStack {
                 Button {
-                    Task { await refresh() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+                    if index > 0 { proxy.scrollTo(threads[index - 1].id, anchor: .top) }
+                } label: { Image(systemName: "chevron.up").frame(width: 44, height: 44) }
+                .disabled(index <= 0).accessibilityLabel("Previous thread")
+                Spacer()
+                if fresh.isEmpty {
+                    Text("Threads").font(.subheadline)
+                } else {
+                    Button("\(fresh.count) new") {
+                        if let next = threads.dropFirst(index + 1).first(where: { $0.isNew(since: baseline) }) ?? fresh.first {
+                            proxy.scrollTo(next.id, anchor: .top)
+                        }
+                    }
+                    .accessibilityHint("Jump to the next new top-level comment")
                 }
-                .disabled(isLoading)
-            }
+                Spacer()
+                Button {
+                    if index + 1 < threads.count { proxy.scrollTo(threads[index + 1].id, anchor: .top) }
+                } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
+                .disabled(index + 1 >= threads.count).accessibilityLabel("Next thread")
+                if !excerpt.isEmpty {
+                    InsightButton(storyID: story.id, source: excerpt, discussion: true)
+                        .frame(width: 44, height: 44)
+                }
+            }.padding(.horizontal).background(.bar)
         }
-        .refreshable { await refresh() }
-        .task { await refresh() }
-        .onChange(of: offline.comments(for: story.id)) { latestComments in
-            if isOffline { comments = latestComments }
-        }
-        .onChange(of: offline.stories().first(where: { $0.id == story.id })) { latest in
-            if isOffline, let latest { currentStory = latest }
-        }
-        .sheet(isPresented: $showComposer) {
-            CommentComposerView(parentID: currentStory.id, isReply: false) { text in
-                let count = currentStory.descendants ?? comments.count
-                comments.append(.pending(author: account.username ?? "", body: text))
-                currentStory.descendants = count + 1
-                store.upsertStory(currentStory)
-            }
-                .environmentObject(account)
-        }
-        .sheet(isPresented: $showAccount) {
-            NavigationStack { AccountView() }.environmentObject(account)
-        }
-        .alert("Vote failed", isPresented: Binding(get: { voteError != nil }, set: { if !$0 { voteError = nil } })) {
-            Button("OK", role: .cancel) { voteError = nil }
-        } message: { Text(voteError ?? "Please try again.") }
     }
 
     @MainActor
@@ -190,6 +251,11 @@ struct DiscussionView: View {
         }
         do {
             let latest = try await client.fetchDiscussion(storyID: story.id)
+            if !recordedVisit {
+                baseline = store.history.visits[story.id]
+                store.history.visit(story.id, at: Date())
+                recordedVisit = true
+            }
             currentStory = latest.story
             store.upsertStory(latest.story)
             comments = latest.comments
@@ -204,6 +270,7 @@ private struct CommentBranch: View {
     let storyID: Int
     let sort: CommentSort
     let depth: Int
+    let baseline: Date?
     let isOffline: Bool
     let onReplyPosted: () -> Void
     @EnvironmentObject private var account: AccountStore
@@ -240,6 +307,9 @@ private struct CommentBranch: View {
                     HStack(spacing: 8) {
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                             .font(.caption.weight(.bold)).foregroundColor(.orange)
+                        if comment.isNew(since: baseline) {
+                            Text("New").font(.caption.bold()).padding(4).background(Color.orange.opacity(0.2), in: Capsule())
+                        }
                         Text(comment.by ?? "[deleted]").font(.subheadline.weight(.semibold))
                         if let time = comment.time {
                             Text(Date(timeIntervalSince1970: TimeInterval(time)), style: .relative)
@@ -317,6 +387,7 @@ private struct CommentBranch: View {
                             storyID: storyID,
                             sort: sort,
                             depth: depth + 1,
+                            baseline: baseline,
                             isOffline: isOffline,
                             onReplyPosted: onReplyPosted
                         )
@@ -450,5 +521,19 @@ private struct HTMLTextView: UIViewRepresentable {
             openURL(url)
             return false
         }
+    }
+}
+
+private struct ThreadFrames: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+extension Comment {
+    func isNew(since baseline: Date?) -> Bool {
+        guard id > 0, isVisible, let baseline, let time else { return false }
+        return TimeInterval(time) > baseline.timeIntervalSince1970
     }
 }

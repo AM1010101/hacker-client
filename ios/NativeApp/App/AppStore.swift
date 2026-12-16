@@ -2,6 +2,14 @@ import SwiftUI
 
 @MainActor
 final class AppStore: ObservableObject {
+    @Published var history = (try? JSONDecoder().decode(ReadingHistory.self,
+        from: UserDefaults.standard.data(forKey: "native.history") ?? Data())) ?? ReadingHistory() {
+        didSet {
+            if let data = try? JSONEncoder().encode(history) {
+                UserDefaults.standard.set(data, forKey: "native.history")
+            }
+        }
+    }
     @Published var selectedFeed: FeedKind = .top
     @Published private(set) var lastStandardFeed: FeedKind = .top
     @Published private(set) var feedStates: [FeedKind: FeedState] = [:]
@@ -191,4 +199,28 @@ struct FeedState {
     var hasMoreSearchPages = true
     var isLoading = false
     var errorMessage: String?
+}
+
+struct ReadingHistory: Codable {
+    private(set) var read: [Int: Date] = [:]
+    private(set) var hidden: Set<Int> = []
+    private(set) var visits: [Int: Date] = [:]
+    var tags: [Int: String] = [:]
+
+    mutating func mark(_ id: Int, read value: Bool) {
+        read[id] = value ? Date() : nil
+        if read.count > 3000, let oldest = read.min(by: { $0.value < $1.value }) {
+            read.removeValue(forKey: oldest.key)
+        }
+    }
+
+    mutating func hide(_ id: Int) { hidden.insert(id) }
+    mutating func restore() { hidden.removeAll() }
+
+    mutating func visit(_ id: Int, at date: Date) {
+        visits[id] = date
+        if visits.count > 1000, let oldest = visits.min(by: { $0.value < $1.value }) {
+            visits.removeValue(forKey: oldest.key)
+        }
+    }
 }

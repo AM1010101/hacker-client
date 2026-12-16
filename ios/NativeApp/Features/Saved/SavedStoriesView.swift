@@ -8,7 +8,7 @@ struct SavedStoriesView: View {
     private var stories: [Story] {
         let term = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.bookmarks.values.filter { story in
-            term.isEmpty || story.title.localizedStandardContains(term)
+            term.isEmpty || store.history.tags[story.id]?.localizedStandardContains(term) == true || story.title.localizedStandardContains(term)
                 || story.by?.localizedStandardContains(term) == true
                 || story.sourceDomain?.localizedStandardContains(term) == true
         }.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
@@ -30,7 +30,7 @@ struct SavedStoriesView: View {
             }
             .listStyle(.plain)
             .navigationTitle("Saved Stories")
-            .searchable(text: $filter, prompt: "Title, author or domain")
+            .searchable(text: $filter, prompt: "Title, author, domain or tag")
         }
         .navigationViewStyle(.stack)
     }

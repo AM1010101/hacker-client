@@ -3,11 +3,15 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage("native.appearance") private var appearance = "System"
     @AppStorage("native.storyOpening") private var storyOpening = "Reader"
+    @AppStorage("native.didTour") private var didTour = false
     @EnvironmentObject private var store: AppStore
 
     var body: some View {
         NavigationView {
             Form {
+                Section("Getting started") {
+                    Button("Replay the welcome tour") { didTour = false }
+                }
                 Section("Appearance") {
                     Picker("Theme", selection: $appearance) {
                         Text("System").font(.body).tag("System")

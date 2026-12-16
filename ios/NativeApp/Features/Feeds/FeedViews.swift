@@ -3,8 +3,53 @@ import SwiftUI
 struct FeedRootView: View {
     @EnvironmentObject private var store: AppStore
 
+    @AppStorage("native.unreadOnly") private var unreadOnly = false
+    @Environment(\.horizontalSizeClass) private var size
+    @State private var detail: Story?
+    @State private var discussion = false
+
+    private var visible: [Story] {
+        store.stories.filter {
+            !store.history.hidden.contains($0.id) && (!unreadOnly || store.history.read[$0.id] == nil)
+        }
+    }
+
     var body: some View {
-        NavigationView {
+        if size == .regular {
+            NavigationSplitView {
+                feed.navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 520)
+            } detail: {
+                NavigationStack {
+                    if let story = detail {
+                        Group {
+                            if discussion { DiscussionView(story: story) }
+                            else { StoryOpeningView(story: story) }
+                        }
+                        .id(story.id)
+                        .safeAreaInset(edge: .bottom) {
+                            if story.webURL != nil {
+                                Picker("View", selection: $discussion) {
+                                    Text("Article").tag(false)
+                                    Text("Comments").tag(true)
+                                }
+                                .pickerStyle(.segmented).padding().background(.bar)
+                            }
+                        }
+                    } else {
+                        Label("Select a story to start reading", systemImage: "newspaper")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            NavigationStack { feed }
+        }
+    }
+
+    private var feed: some View {
+        let rows = visible
+        return Group {
             ScrollViewReader { scrollProxy in
                 List {
                     if let error = store.errorMessage {
@@ -13,17 +58,38 @@ struct FeedRootView: View {
                             Button("Retry") { Task { await store.loadFeed(refresh: true) } }
                         }
                     }
-                    ForEach(Array(store.stories.enumerated()), id: \.element.id) { index, story in
-                        StoryRow(story: story, rank: index + 1)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, story in
+                        StoryRow(story: story, rank: index + 1, openDetail: size == .regular ? selectDetail : nil)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button { store.toggleBookmark(story) } label: {
+                                    Label(store.bookmarkedIDs.contains(story.id) ? "Unsave" : "Save", systemImage: "bookmark")
+                                }.tint(.blue)
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button { store.history.hide(story.id) } label: {
+                                    Label("Hide", systemImage: "eye.slash")
+                                }.tint(.orange)
+                                let read = store.history.read[story.id] != nil
+                                Button { store.history.mark(story.id, read: !read) } label: {
+                                    Label(read ? "Unread" : "Read", systemImage: read ? "circle" : "checkmark.circle")
+                                }.tint(.indigo)
+                            }
                             .id(story.id)
                             .background(GeometryReader { geometry in
                                 Color.clear.preference(key: VisibleStoryOffsets.self, value: [story.id: geometry.frame(in: .named("feedList")).minY])
                             })
                             .onAppear {
-                                if story.id == store.stories.last?.id {
+                                if story.id == rows.last?.id {
                                     Task { await store.loadFeed(refresh: false) }
                                 }
                             }
+                    }
+                    if rows.isEmpty && !store.stories.isEmpty {
+                        Text("No stories match your feed filters.").foregroundColor(.secondary)
+                        if unreadOnly { Button("Include read stories") { unreadOnly = false } }
+                        if !store.history.hidden.isEmpty {
+                            Button("Restore hidden stories") { store.history.restore() }
+                        }
                     }
                     if store.isLoading && store.stories.isEmpty {
                         ProgressView().frame(maxWidth: .infinity)
@@ -44,20 +110,20 @@ struct FeedRootView: View {
                 }
                 .coordinateSpace(name: "feedList")
                 .onPreferenceChange(VisibleStoryOffsets.self) { offsets in
-                    let visibleIDs = Set(store.stories.map(\.id))
+                    let visibleIDs = Set(rows.map(\.id))
                     if let first = offsets.filter({ visibleIDs.contains($0.key) && $0.value >= 0 }).min(by: { $0.value < $1.value }) {
                         store.setScrollAnchor(first.key, for: store.selectedFeed)
                     }
                 }
                 .onChange(of: store.selectedFeed) { feed in
-                    guard let id = store.scrollAnchors[feed], store.stories.contains(where: { $0.id == id }) else { return }
+                    guard let id = store.scrollAnchors[feed], rows.contains(where: { $0.id == id }) else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                         guard store.selectedFeed == feed else { return }
                         scrollProxy.scrollTo(id, anchor: .top)
                     }
                 }
                 .onChange(of: store.feedScrollToTopRequest) { _ in
-                    guard let firstStory = store.stories.first else { return }
+                    guard let firstStory = rows.first else { return }
                     withAnimation { scrollProxy.scrollTo(firstStory.id, anchor: .top) }
                 }
                 .listStyle(.plain)
@@ -65,9 +131,14 @@ struct FeedRootView: View {
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Menu {
+                            Toggle("Unread only", isOn: $unreadOnly)
+                            if !store.history.hidden.isEmpty {
+                                Button("Restore hidden stories") { store.history.restore() }
+                            }
+                            Divider()
                             ForEach(FeedKind.allCases.filter { store.visibleFeeds.contains($0) || $0 == .top }) { feed in
                                 Button(feed.title) {
-                                    if store.selectedFeed == feed, let first = store.stories.first {
+                                    if store.selectedFeed == feed, let first = rows.first {
                                         withAnimation { scrollProxy.scrollTo(first.id, anchor: .top) }
                                     } else {
                                         Task { await store.select(feed) }
@@ -93,10 +164,15 @@ struct FeedRootView: View {
                     }
                 }
                 .refreshable { await store.loadFeed(refresh: true) }
-                .task { await store.loadFeed(refresh: true) }
+                .task { await store.select(store.selectedFeed) }
             }
         }
-        .navigationViewStyle(.stack)
+    }
+
+    private func selectDetail(_ story: Story, _ comments: Bool) {
+        detail = story
+        discussion = comments || story.webURL == nil
+        store.history.mark(story.id, read: true)
     }
 }
 
@@ -112,6 +188,7 @@ struct StoryRow: View {
     @EnvironmentObject private var account: AccountStore
     let story: Story
     let rank: Int
+    var openDetail: ((Story, Bool) -> Void)? = nil
     @State private var voteError: String?
     @State private var showAccount = false
     @State private var showStory = false
@@ -126,7 +203,10 @@ struct StoryRow: View {
         let metadata = Text("▲ \(score)").font(.subheadline.weight(.semibold))
             + Text(" · by \(author) · \(relativeTime)\(domain.map { " · \($0)" } ?? "")")
         VStack(alignment: .leading, spacing: 6) {
-            Button { showStory = true } label: {
+            Button {
+                if let openDetail { openDetail(currentStory, false) }
+                else { showStory = true }
+            } label: {
                 Text("\(rank). \(currentStory.title)")
                     .font(.headline)
                     .multilineTextAlignment(.leading)
@@ -135,6 +215,12 @@ struct StoryRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if store.history.read[story.id] != nil {
+                Label("Read", systemImage: "checkmark.circle").font(.caption).foregroundColor(.secondary)
+            }
+            if let tags = store.history.tags[story.id] {
+                Label(tags, systemImage: "tag").font(.caption)
+            }
             metadata
             .font(.caption)
             .foregroundColor(.primary)
@@ -156,7 +242,10 @@ struct StoryRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo upvote" : "Upvote")
-                Button { showDiscussion = true } label: {
+                Button {
+                    if let openDetail { openDetail(currentStory, true) }
+                    else { showDiscussion = true }
+                } label: {
                     Label("\(currentStory.descendants ?? 0)", systemImage: "text.bubble")
                         .foregroundColor(.primary)
                         .frame(minHeight: 44)
@@ -164,7 +253,7 @@ struct StoryRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open discussion, \(currentStory.descendants ?? 0) comments")
-                .sheet(isPresented: $showDiscussion) {
+                .sheet(isPresented: $showDiscussion, onDismiss: { store.history.mark(story.id, read: true) }) {
                     NavigationView {
                         DiscussionView(story: currentStory)
                             .toolbar {
@@ -194,7 +283,7 @@ struct StoryRow: View {
         .sheet(isPresented: $showAccount) {
             NavigationStack { AccountView() }.environmentObject(account)
         }
-        .sheet(isPresented: $showStory) {
+        .sheet(isPresented: $showStory, onDismiss: { store.history.mark(story.id, read: true) }) {
             NavigationView {
                 StoryOpeningView(story: currentStory)
                     .toolbar {

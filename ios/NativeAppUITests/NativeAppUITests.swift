@@ -7,6 +7,16 @@ final class NativeAppAccessibilityUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.launchArguments += ["-native.didTour", "YES"]
+    }
+
+    @MainActor
+    func testWelcomeCanBeSkipped() {
+        app.launchArguments = ["-native.didTour", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 8))
+        app.buttons["Skip"].tap()
+        XCTAssertTrue(app.buttons["tab-feeds"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -87,6 +97,7 @@ final class NativeAppLaunchPerformanceUITests: XCTestCase {
     @MainActor
     func testApplicationLaunchDuration() throws {
         let app = XCUIApplication()
+        app.launchArguments += ["-native.didTour", "YES"]
         let options = XCTMeasureOptions()
         options.iterationCount = 3
 

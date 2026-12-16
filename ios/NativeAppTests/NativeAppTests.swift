@@ -697,3 +697,35 @@ private final class FixtureURLProtocol: URLProtocol {
         return data.isEmpty ? nil : data
     }
 }
+
+final class ReadingHistoryTests: XCTestCase {
+    func testLocalReadingStateRoundTrip() throws {
+        var history = ReadingHistory()
+        history.mark(1, read: true)
+        history.hide(2)
+        history.tags[1] = "Swift"
+        history.visit(1, at: Date(timeIntervalSince1970: 100))
+        var restored = try JSONDecoder().decode(ReadingHistory.self, from: JSONEncoder().encode(history))
+        XCTAssertNotNil(restored.read[1])
+        XCTAssertTrue(restored.hidden.contains(2))
+        XCTAssertEqual(restored.tags[1], "Swift")
+        XCTAssertEqual(restored.visits[1]?.timeIntervalSince1970, 100)
+        restored.restore()
+        restored.mark(1, read: false)
+        XCTAssertTrue(restored.hidden.isEmpty)
+        XCTAssertNil(restored.read[1])
+    }
+
+    func testFreshCommentsRequirePriorVisitAndVisibleServerComment() {
+        let date = Date(timeIntervalSince1970: 100)
+        var comment = Comment(id: 1, time: 101)
+        XCTAssertFalse(comment.isNew(since: nil))
+        XCTAssertTrue(comment.isNew(since: date))
+        comment.time = 100
+        XCTAssertFalse(comment.isNew(since: date))
+        comment.time = 102
+        comment.deleted = true
+        XCTAssertFalse(comment.isNew(since: date))
+        XCTAssertFalse(Comment.pending(author: "me", body: "hello").isNew(since: date))
+    }
+}
