@@ -54,7 +54,10 @@ struct DiscussionView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(currentStory.title).font(.headline)
+                    Text(currentStory.title).font(.title3.bold())
+                    if let host = currentStory.webURL?.host {
+                        Text(host).font(.subheadline).foregroundColor(.secondary)
+                    }
                     HStack {
                         if !isOffline {
                             Button {
@@ -68,6 +71,7 @@ struct DiscussionView: View {
                                     .foregroundColor(account.votedIDs.contains(currentStory.id) ? .orange : .secondary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(account.votedIDs.contains(currentStory.id) ? "Undo story upvote" : "Upvote story")
                         }
                         Text("\(currentStory.score ?? 0) points")
                         Text("by \(currentStory.by ?? "unknown")")
@@ -84,7 +88,7 @@ struct DiscussionView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                     if let text = currentStory.text, !text.isEmpty {
-                        HTMLTextView(html: text, isOffline: isOffline).frame(minHeight: 30, maxHeight: 240)
+                        HTMLTextView(html: text, isOffline: isOffline)
                     }
                 }
                 .padding(.vertical, 4)
@@ -97,7 +101,11 @@ struct DiscussionView: View {
                 }
                 .pickerStyle(.segmented)
                 if let errorMessage {
-                    Text(errorMessage).foregroundColor(.red)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(errorMessage).foregroundColor(.secondary)
+                        Button("Try again") { Task { await refresh() } }
+                            .buttonStyle(.bordered)
+                    }
                 }
                 ForEach(orderedComments) { comment in
                     CommentBranch(
@@ -176,7 +184,7 @@ struct DiscussionView: View {
         errorMessage = nil
         defer { isLoading = false }
         if isOffline {
-            currentStory = story
+            currentStory = offline.stories().first(where: { $0.id == story.id }) ?? story
             comments = offline.comments(for: story.id)
             return
         }
@@ -205,6 +213,8 @@ private struct CommentBranch: View {
     @State private var isExpanded = false
     @State private var isCollapsed = false
     @State private var isLoading = false
+    @State private var loadedIDs: [Int] = []
+    @State private var pendingReplies: [Comment] = []
     @State private var children: [Comment] = []
     @State private var errorMessage: String?
     @State private var showReply = false
@@ -213,6 +223,7 @@ private struct CommentBranch: View {
     private let client = HackerNewsClient()
 
     private var orderedChildren: [Comment] {
+        let children = self.children + pendingReplies
         switch sort {
         case .hackerNews: return children
         case .newest: return children.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
@@ -226,55 +237,78 @@ private struct CommentBranch: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) { isCollapsed.toggle() }
                 } label: {
-                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.caption2).frame(width: 15)
+                    HStack(spacing: 8) {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.caption.weight(.bold)).foregroundColor(.orange)
+                        Text(comment.by ?? "[deleted]").font(.subheadline.weight(.semibold))
+                        if let time = comment.time {
+                            Text(Date(timeIntervalSince1970: TimeInterval(time)), style: .relative)
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isCollapsed ? "Expand comment" : "Collapse comment")
-                Text(comment.by ?? "[deleted]").font(.caption.weight(.semibold))
-                Text(comment.time.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "")
-                    .font(.caption2).foregroundColor(.secondary)
-                Spacer()
-                if !isOffline, comment.id > 0 {
-                    Button {
-                        guard account.isSignedIn else { showAccount = true; return }
-                        Task {
-                            do { _ = try await account.toggleVote(itemID: comment.id) }
-                            catch { voteError = error.localizedDescription }
-                        }
-                    } label: {
-                        Image(systemName: account.votedIDs.contains(comment.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
-                            .foregroundColor(account.votedIDs.contains(comment.id) ? .orange : .secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(account.votedIDs.contains(comment.id) ? "Undo comment upvote" : "Upvote comment")
-                }
-                if !isOffline, comment.id > 0, account.isSignedIn, comment.isVisible {
-                    Button("Reply") { showReply = true }.font(.caption)
-                }
-                if let kids = comment.kids, !kids.isEmpty {
-                    Button {
-                        Task { await toggleReplies() }
-                    } label: {
-                        HStack(spacing: 3) {
-                            if isLoading { ProgressView().scaleEffect(0.65) }
-                            Text(isExpanded ? "Hide replies" : "\(kids.count) replies")
-                        }
-                        .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isExpanded ? "Hide replies" : "Show \(kids.count) replies")
-                }
+                .accessibilityHint(isCollapsed ? "Expand comment" : "Collapse comment")
             }
             if !isCollapsed {
                 if comment.isVisible, let text = comment.text {
-                    HTMLTextView(html: text, isOffline: isOffline).frame(minHeight: 24, maxHeight: 500)
+                    HTMLTextView(html: text, isOffline: isOffline)
                 } else {
                     Text(comment.deleted == true ? "[deleted]" : "[dead]")
                         .font(.caption).foregroundColor(.secondary)
                 }
+                HStack(spacing: 16) {
+                    if !isOffline, comment.id > 0 {
+                        Button {
+                            guard account.isSignedIn else { showAccount = true; return }
+                            Task {
+                                do { _ = try await account.toggleVote(itemID: comment.id) }
+                                catch { voteError = error.localizedDescription }
+                            }
+                        } label: {
+                            Image(systemName: account.votedIDs.contains(comment.id) ? "arrow.up.circle.fill" : "arrow.up.circle")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                                .foregroundColor(account.votedIDs.contains(comment.id) ? .orange : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(account.votedIDs.contains(comment.id) ? "Undo comment upvote" : "Upvote comment")
+                    }
+                    if !isOffline, comment.id > 0, account.isSignedIn, comment.isVisible {
+                        Button { showReply = true } label: { Text("Reply").frame(minHeight: 44) }
+                            .buttonStyle(.borderless)
+                    }
+                    let count = (comment.kids?.count ?? 0) + pendingReplies.count
+                    if count > 0 {
+                        Spacer(minLength: 0)
+                        Button {
+                            Task { await toggleReplies() }
+                        } label: {
+                            if isLoading {
+                                ProgressView()
+                            } else {
+                                let title = count == 1 ? "1 reply" : "\(count) replies"
+                                Label(isExpanded ? "Hide replies" : title,
+                                      systemImage: isExpanded ? "chevron.up" : "chevron.down")
+                                    .frame(minHeight: 44)
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(isLoading)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundColor(.accentColor)
                 if let errorMessage {
                     Text(errorMessage).font(.caption).foregroundColor(.red)
+                    Button("Retry loading replies") { Task { await loadReplies() } }
+                        .buttonStyle(.borderless)
+                }
+                if isExpanded && isOffline && children.isEmpty {
+                    Text("Replies unavailable offline").font(.caption).foregroundColor(.secondary)
                 }
                 if isExpanded {
                     ForEach(orderedChildren) { child in
@@ -286,21 +320,23 @@ private struct CommentBranch: View {
                             isOffline: isOffline,
                             onReplyPosted: onReplyPosted
                         )
-                            .padding(.leading, 14)
+                            .padding(.leading, depth < 5 ? 12 : 0)
                             .overlay(alignment: .leading) {
-                                Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
+                                if depth < 5 {
+                                    Capsule().fill(Color.orange.opacity(0.35)).frame(width: 2)
+                                }
                             }
                     }
                 }
             }
         }
-        .padding(.leading, min(CGFloat(depth) * 3, 18))
         .sheet(isPresented: $showReply) {
             CommentComposerView(parentID: comment.id, isReply: true) { text in
-                children.append(.pending(author: account.username ?? "", body: text))
+                pendingReplies.append(.pending(author: account.username ?? "", body: text))
                 isExpanded = true
                 store.incrementReplyCount(for: storyID)
                 onReplyPosted()
+                Task { await loadReplies() }
             }
                 .environmentObject(account)
         }
@@ -318,19 +354,24 @@ private struct CommentBranch: View {
     @MainActor
     private func toggleReplies() async {
         if isExpanded { isExpanded = false; return }
-        if !children.isEmpty { isExpanded = true; return }
+        isExpanded = true
+        await loadReplies()
+    }
+
+    @MainActor
+    private func loadReplies() async {
+        let ids = comment.kids ?? []
         if isOffline {
             children = offline.comments(for: comment.id)
-            isExpanded = true
             return
         }
-        guard !isLoading else { return }
+        guard loadedIDs != ids, !isLoading else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            children = try await client.fetchComments(ids: comment.kids ?? [])
-            isExpanded = true
+            children = try await client.fetchComments(ids: ids)
+            loadedIDs = ids
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -354,20 +395,53 @@ private struct HTMLTextView: UIViewRepresentable {
         return view
     }
 
+    @Environment(\.sizeCategory) private var sizeCategory
+
+    @available(iOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: ceil(height))
+    }
+
     func updateUIView(_ view: UITextView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.openURL = openURL
+        guard coordinator.html != html || coordinator.isOffline != isOffline ||
+                coordinator.sizeCategory != sizeCategory else { return }
+        coordinator.html = html
+        coordinator.sizeCategory = sizeCategory
+        coordinator.isOffline = isOffline
         let renderedHTML = ReaderHTMLSanitizer.sanitize(html, allowRemoteImages: !isOffline)
-        view.attributedText = (try? NSAttributedString(
+        let source = (try? NSAttributedString(
             data: Data(renderedHTML.utf8),
             options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
             documentAttributes: nil
         )) ?? NSAttributedString(string: html)
-        context.coordinator.openURL = openURL
-        context.coordinator.isOffline = isOffline
+        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
+        let result = NSMutableAttributedString(attributedString: source)
+        let range = NSRange(location: 0, length: source.length)
+        result.addAttribute(.foregroundColor, value: UIColor.label, range: range)
+        source.enumerateAttribute(.font, in: range) { value, run, _ in
+            let traits = (value as? UIFont)?.fontDescriptor.symbolicTraits ?? []
+            let base = traits.contains(.traitMonoSpace)
+                ? UIFont.monospacedSystemFont(ofSize: body.pointSize, weight: .regular)
+                : body
+            let emphasis = traits.intersection([.traitBold, .traitItalic])
+            let descriptor = base.fontDescriptor.withSymbolicTraits(
+                base.fontDescriptor.symbolicTraits.union(emphasis)
+            ) ?? base.fontDescriptor
+            result.addAttribute(.font, value: UIFont(descriptor: descriptor, size: body.pointSize), range: run)
+        }
+        view.attributedText = result
+        view.invalidateIntrinsicContentSize()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL, isOffline: isOffline) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
+        var html: String?
+        var sizeCategory: ContentSizeCategory?
         var openURL: OpenURLAction
         var isOffline: Bool
         init(openURL: OpenURLAction, isOffline: Bool) { self.openURL = openURL; self.isOffline = isOffline }
