@@ -28,33 +28,38 @@ struct HackerNewsClient {
         return DiscussionData(story: story, comments: comments)
     }
 
-    /// Every visible comment and reply, depth first.
+    /// Every visible comment and reply, depth first, preserving HN top-level ranking when available.
     func fetchThread(story: Story) async throws -> [ThreadComment] {
         let url = algoliaRoot.appendingPathComponent("items/\(story.id)")
-        let indexed = (try? await get(url, as: ThreadNode.self))?.flattened() ?? []
-        // The search index can trail a busy thread, so walk the live one when much is missing.
-        let expected = story.descendants ?? story.kids?.count ?? 0
-        if !indexed.isEmpty, indexed.count * 10 >= expected * 9 { return indexed }
-        try Task.checkCancellation()
-        do {
-            let latest = try await fetchStory(id: story.id)
-            let live = try await walk(ids: latest.kids ?? [], parent: nil)
-            return live.count >= indexed.count ? live : indexed
-        } catch {
-            if indexed.isEmpty { throw error }
-            return indexed
+        if let node = try? await get(url, as: ThreadNode.self) {
+            let indexed = node.flattened(kidsOrder: story.kids)
+            if !indexed.isEmpty { return indexed }
         }
+        try Task.checkCancellation()
+        let latest = try await fetchStory(id: story.id)
+        return try await walk(ids: latest.kids ?? [], parent: nil, depth: 0)
     }
 
-    private func walk(ids: [Int], parent: String?) async throws -> [ThreadComment] {
+    private func walk(ids: [Int], parent: String?, depth: Int) async throws -> [ThreadComment] {
         var result: [ThreadComment] = []
         for comment in try await fetchComments(ids: ids) {
-            if comment.isVisible, let text = comment.text {
-                result.append(ThreadComment(author: comment.by ?? "unknown", parent: parent, html: text))
-            }
+            let subreplies: [ThreadComment]
             if let kids = comment.kids, !kids.isEmpty {
-                result += try await walk(ids: kids, parent: comment.by)
+                subreplies = try await walk(ids: kids, parent: comment.by, depth: depth + 1)
+            } else {
+                subreplies = []
             }
+            if comment.isVisible, let text = comment.text {
+                result.append(ThreadComment(
+                    id: comment.id,
+                    author: comment.by ?? "unknown",
+                    parent: parent,
+                    html: text,
+                    replyCount: subreplies.count,
+                    depth: depth
+                ))
+            }
+            result += subreplies
         }
         return result
     }
@@ -168,23 +173,54 @@ struct DiscussionData {
 }
 
 struct ThreadComment: Equatable {
+    var id: Int? = nil
     var author: String
     var parent: String?
     var html: String
+    var replyCount: Int = 0
+    var depth: Int = 0
 }
 
 struct ThreadNode: Decodable {
+    var id: Int?
     var author: String?
     var text: String?
     var children: [ThreadNode]?
 
+    private func visibleDescendantCount() -> Int {
+        (children ?? []).reduce(0) { total, child in
+            total + (child.text != nil ? 1 : 0) + child.visibleDescendantCount()
+        }
+    }
+
     /// Replies below this node. The node itself is the story or the parent comment.
-    func flattened(isStory: Bool = true) -> [ThreadComment] {
-        (children ?? []).flatMap { child -> [ThreadComment] in
+    /// When `isStory` is true and `kidsOrder` is provided, top-level comments are sorted to match HN's ranking.
+    func flattened(isStory: Bool = true, kidsOrder: [Int]? = nil, depth: Int = 0) -> [ThreadComment] {
+        let rawChildren = children ?? []
+        let orderedChildren: [ThreadNode]
+        if isStory, let kidsOrder, !kidsOrder.isEmpty {
+            let rank = Dictionary(uniqueKeysWithValues: kidsOrder.enumerated().map { ($0.element, $0.offset) })
+            orderedChildren = rawChildren.enumerated().sorted { lhs, rhs in
+                let lRank = lhs.element.id.flatMap { rank[$0] } ?? Int.max
+                let rRank = rhs.element.id.flatMap { rank[$0] } ?? Int.max
+                if lRank != rRank { return lRank < rRank }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
+        } else {
+            orderedChildren = rawChildren
+        }
+        return orderedChildren.flatMap { child -> [ThreadComment] in
             let own = child.text.map {
-                [ThreadComment(author: child.author ?? "unknown", parent: isStory ? nil : author, html: $0)]
+                [ThreadComment(
+                    id: child.id,
+                    author: child.author ?? "unknown",
+                    parent: isStory ? nil : author,
+                    html: $0,
+                    replyCount: child.visibleDescendantCount(),
+                    depth: depth
+                )]
             } ?? []
-            return own + child.flattened(isStory: false)
+            return own + child.flattened(isStory: false, kidsOrder: nil, depth: depth + 1)
         }
     }
 }

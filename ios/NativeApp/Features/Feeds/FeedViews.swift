@@ -633,8 +633,12 @@ private struct StoryPages: View {
         .modifier(ReadingSource(source: source))
         .navigationTitle(page == .ai ? "AI" : page == .comments ? "Discussion" : story.title)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { select(page) }
+        .onAppear {
+            select(page)
+            sources.prefetchThread(story: story, isOffline: isOffline, offline: offline)
+        }
         .onChange(of: page) { select($0) }
+        .onDisappear { sources.cancelPrefetch() }
     }
 
     private func select(_ selected: StoryPage) {

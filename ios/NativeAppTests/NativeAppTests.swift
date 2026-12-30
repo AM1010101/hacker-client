@@ -453,6 +453,47 @@ final class NativeDatabaseTests: XCTestCase {
         database.removeBookmark(id: updated.id)
         XCTAssertTrue(database.bookmarks().isEmpty)
     }
+
+    func testStableHashIsDeterministicAndSummaryCacheRoundTrips() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = NativeDatabase(databaseURL: directory.appendingPathComponent("cache.sqlite"))
+
+        let hashA = NativeDatabase.stableHash("Summarize the article")
+        let hashA2 = NativeDatabase.stableHash("Summarize the article")
+        let hashB = NativeDatabase.stableHash("Different prompt")
+        XCTAssertEqual(hashA, hashA2)
+        XCTAssertEqual(hashA.count, 64)
+        XCTAssertNotEqual(hashA, hashB)
+
+        let entry = CachedSummary(
+            storyID: 42,
+            kind: "comments",
+            promptHash: hashA,
+            osVersion: "26.0.0",
+            text: "**Verdict:** Mostly positive [1].",
+            skipped: 0,
+            commentCount: 120,
+            coveredCount: 28,
+            updatedAt: 1700000000
+        )
+        database.saveCachedSummary(entry)
+
+        let loaded = database.cachedSummary(storyID: 42, kind: "comments", promptHash: hashA, osVersion: "26.0.0")
+        XCTAssertEqual(loaded, entry)
+        XCTAssertNil(database.cachedSummary(storyID: 42, kind: "comments", promptHash: hashB, osVersion: "26.0.0"))
+        XCTAssertNil(database.cachedSummary(storyID: 42, kind: "comments", promptHash: hashA, osVersion: "27.0.0"))
+        XCTAssertNil(database.cachedSummary(storyID: 42, kind: "article", promptHash: hashA, osVersion: "26.0.0"))
+
+        var updated = entry
+        updated.text = "**Verdict:** Updated verdict [2]."
+        updated.commentCount = 145
+        database.saveCachedSummary(updated)
+        XCTAssertEqual(database.cachedSummary(storyID: 42, kind: "comments", promptHash: hashA, osVersion: "26.0.0"), updated)
+
+        database.removeCachedSummary(storyID: 42, kind: "comments")
+        XCTAssertNil(database.cachedSummary(storyID: 42, kind: "comments", promptHash: hashA, osVersion: "26.0.0"))
+    }
 }
 
 final class CommentModelTests: XCTestCase {
@@ -911,6 +952,111 @@ final class ReadingAssistantTests: XCTestCase {
         let result = ReadingAssistant.excerpts(Array(repeating: paragraph, count: 8).joined(separator: "\n"), discussion: false)
         XCTAssertEqual(result.count, 5)
         XCTAssertEqual(result.first, String(paragraph.prefix(400)) + "…")
+    }
+
+    func testThreadFlatteningPreservesHNKidsRankingOrder() throws {
+        let json = """
+        {
+          "id": 100,
+          "author": "op",
+          "children": [
+            {"id": 3, "author": "third", "text": "Third ranked comment", "children": []},
+            {"id": 1, "author": "first", "text": "First ranked comment", "children": [
+              {"id": 11, "author": "replier", "text": "Reply to first", "children": []}
+            ]},
+            {"id": 2, "author": "second", "text": "Second ranked comment", "children": []},
+            {"id": 99, "author": "extra", "text": "Unranked extra comment", "children": []}
+          ]
+        }
+        """
+        let node = try JSONDecoder().decode(ThreadNode.self, from: Data(json.utf8))
+        let flattened = node.flattened(kidsOrder: [1, 2, 3])
+        XCTAssertEqual(flattened.map(\.id), [1, 11, 2, 3, 99])
+        XCTAssertEqual(flattened[0].depth, 0)
+        XCTAssertEqual(flattened[0].replyCount, 1)
+        XCTAssertEqual(flattened[1].depth, 1)
+        XCTAssertEqual(flattened[1].parent, "first")
+    }
+
+    func testAlgoliaThreadIsUsedDirectlyWithoutFirebaseWalkWhenNonEmpty() async throws {
+        let algoliaJSON = """
+        {"id":101,"author":"op","children":[{"id":202,"author":"bob","text":"Second","children":[]},{"id":201,"author":"ada","text":"First","children":[]}]}
+        """
+        FixtureURLProtocol.reset(responses: [
+            "/api/v1/items/101": Data(algoliaJSON.utf8)
+        ])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureURLProtocol.self]
+        let client = HackerNewsClient(session: URLSession(configuration: configuration))
+        // Expected descendants = 100 (Algolia only has 2, well below 90%), yet Algolia should still be used without Firebase fallback.
+        let story = Story(id: 101, by: "op", title: "Hot story", url: nil, text: nil, score: 500, time: 1, descendants: 100, kids: [201, 202], type: "story", deleted: nil, dead: nil)
+        let thread = try await client.fetchThread(story: story)
+        XCTAssertEqual(thread.map(\.id), [201, 202])
+        XCTAssertEqual(FixtureURLProtocol.recordedRequests.map { $0.url?.path }, ["/api/v1/items/101"])
+    }
+
+    func testCommentSelectionRanksFormatsIncludesBestReplyAndExpertiseSlots() {
+        var comments: [ThreadComment] = [
+            // Short low-signal comment should be skipped when substantive comments exist.
+            ThreadComment(id: 10, author: "shorty", parent: nil, html: "Nice!", replyCount: 0, depth: 0)
+        ]
+        // 16 substantive top-level comments (1..16).
+        for idx in 1...16 {
+            comments.append(ThreadComment(
+                id: 100 + idx,
+                author: "user\(idx)",
+                parent: nil,
+                html: "This is substantive comment number \(idx) discussing the architecture and tradeoffs in detail.",
+                replyCount: idx == 1 ? 3 : 0,
+                depth: 0
+            ))
+            if idx == 1 {
+                comments.append(ThreadComment(id: 201, author: "smallreply", parent: "user1", html: "Agreed.", replyCount: 0, depth: 1))
+                comments.append(ThreadComment(id: 202, author: "bigreply", parent: "user1", html: "Counterpoint: benchmarks show memory overhead doubles under load.", replyCount: 5, depth: 1))
+            }
+        }
+        // 17th comment outside top 15 with first-hand expertise signal.
+        comments.append(ThreadComment(
+            id: 999,
+            author: "maintainer",
+            parent: nil,
+            html: "I'm the author of this library and we built the scheduler specifically to avoid lock contention.",
+            replyCount: 2,
+            depth: 0
+        ))
+
+        let selection = ReadingAssistant.selectComments(comments, limit: 9000, renderHTML: { $0 })
+        XCTAssertFalse(selection.formattedText.contains("shorty"))
+        XCTAssertTrue(selection.formattedText.contains("[1] user1 (3 replies):"))
+        XCTAssertTrue(selection.formattedText.contains("[1a] bigreply → user1:"))
+        XCTAssertTrue(selection.formattedText.contains("maintainer"))
+        XCTAssertEqual(selection.citationMap[1], 101)
+        XCTAssertEqual(selection.totalCount, comments.count)
+        XCTAssertGreaterThan(selection.selectedCount, 15)
+        XCTAssertLessThanOrEqual(selection.formattedText.count, 9000)
+    }
+
+    func testQARetrievalRespectsWholeWordsShortTermsStopWordsAndFallback() {
+        let pieces = [
+            "I trust this approach for general systems.",
+            "Rust gives memory safety without a garbage collector.",
+            "We benchmarked C++ and Go on an iOS GPU for LLM inference.",
+            "SQLite WAL mode improved write throughput dramatically."
+        ]
+
+        // Whole-word match: "rust" must NOT match "trust".
+        let rustMatch = ReadingAssistant.relevant(pieces, to: "What do people think about Rust?", limit: 500)
+        XCTAssertEqual(rustMatch, "Rust gives memory safety without a garbage collector.")
+
+        // Short technical terms ("C++", "Go", "GPU", "LLM", "iOS").
+        let shortMatch = ReadingAssistant.relevant(pieces, to: "How does C++ and GPU perform for LLM?", limit: 500)
+        XCTAssertEqual(shortMatch, "We benchmarked C++ and Go on an iOS GPU for LLM inference.")
+
+        // Fallback to top comments when nothing matches.
+        let noMatchEmpty = ReadingAssistant.relevant(pieces, to: "What about quantum computing?", limit: 200, fallbackToTop: false)
+        XCTAssertEqual(noMatchEmpty, "")
+        let noMatchFallback = ReadingAssistant.relevant(pieces, to: "What about quantum computing?", limit: 200, fallbackToTop: true)
+        XCTAssertTrue(noMatchFallback.contains("I trust this approach"))
     }
 }
 
