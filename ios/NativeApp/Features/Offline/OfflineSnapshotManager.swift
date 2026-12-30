@@ -32,6 +32,7 @@ final class OfflineSnapshotManager: ObservableObject {
         }
         manifestURL = root.appendingPathComponent("snapshot.json")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        excludeFromBackup()
         if let data = try? Data(contentsOf: manifestURL) {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
@@ -74,6 +75,7 @@ final class OfflineSnapshotManager: ObservableObject {
         isDownloading = false
         try? FileManager.default.removeItem(at: root)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        excludeFromBackup()
         snapshot = nil
     }
 
@@ -89,6 +91,7 @@ final class OfflineSnapshotManager: ObservableObject {
             } else {
                 try FileManager.default.removeItem(at: root)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                excludeFromBackup()
                 working = OfflineSnapshot(sourceFeed: feed, requestedStoryCount: count, includesBookmarks: includeBookmarks)
                 snapshot = working
                 try persist(working)
@@ -252,6 +255,13 @@ final class OfflineSnapshotManager: ObservableObject {
         let htmlFile = storyDirectory.appendingPathComponent("index.html")
         try Data(safeHTML.utf8).write(to: htmlFile, options: .atomic)
         return OfflineArticle(title: extracted.title, byline: extracted.byline, html: safeHTML, plainText: extracted.plainText, relativeHTMLPath: "articles/\(storyID)/index.html")
+    }
+
+    private func excludeFromBackup() {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var directory = root
+        try? directory.setResourceValues(values)
     }
 
     private func persist(_ snapshot: OfflineSnapshot) throws {

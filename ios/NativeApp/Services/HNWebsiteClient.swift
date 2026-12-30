@@ -65,9 +65,7 @@ struct HNWebsiteClient {
         let result = try await postForm("/comment", fields: [
             "parent": String(parentID), "goto": "item?id=\(parentID)", "hmac": hmac, "text": text
         ])
-        if result.range(of: "please try again|that's not a valid", options: .regularExpression.union(.caseInsensitive)) != nil {
-            throw NativeAppError.account("Hacker News rejected the comment. Try again.")
-        }
+        try Self.validateCommentResponse(result)
     }
 
     func submitStory(title: String, url: String, text: String) async throws {
@@ -80,11 +78,46 @@ struct HNWebsiteClient {
         if !url.isEmpty { fields["url"] = url }
         if !text.isEmpty { fields["text"] = text }
         let result = try await postForm("/r", fields: fields)
-        if result.range(of: "that url has already been submitted", options: .caseInsensitive) != nil {
+        try Self.validateSubmissionResponse(result)
+    }
+
+    static func validateCommentResponse(_ html: String) throws {
+        if html.range(of: "posting too fast|slow down", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw NativeAppError.account("You're posting too fast. Wait a moment and try again.")
+        }
+        if html.range(of: "please log in|you have to be logged in", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw NativeAppError.account("Session expired. Sign in again.")
+        }
+        if html.range(of: "please try again|that's not a valid|unknown or expired|comments are closed|no such item|text required", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw NativeAppError.account("Hacker News rejected the comment. Try again.")
+        }
+        let isHNPage = html.range(of: #"id=["']hnmain["']"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let isLoginOnly = html.range(of: #"action=["']login["']"#, options: [.regularExpression, .caseInsensitive]) != nil && HNHTMLParser.loggedInUser(in: html) == nil
+        guard isHNPage, !isLoginOnly else {
+            throw NativeAppError.account("Hacker News did not confirm the comment. Try again.")
+        }
+    }
+
+    static func validateSubmissionResponse(_ html: String) throws {
+        if html.range(of: "that url has already been submitted", options: .caseInsensitive) != nil {
             throw NativeAppError.account("That URL has already been submitted.")
         }
-        if result.range(of: "name=[\"']fnop[\"']\\s+value=[\"']submit-page", options: .regularExpression) != nil {
+        if html.range(of: "posting too fast|slow down", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw NativeAppError.account("You're submitting too fast. Wait a moment and try again.")
+        }
+        if html.range(of: "please log in|you have to be logged in", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw NativeAppError.account("Session expired. Sign in again.")
+        }
+        if html.range(of: #"name=["']fnop["']\s+value=["']submit-page"#, options: .regularExpression) != nil {
             throw NativeAppError.account("Submission rejected. Check the title and URL.")
+        }
+        if html.range(of: "unknown or expired|please try again|that's not a valid", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw NativeAppError.account("Hacker News rejected the submission. Try again.")
+        }
+        let isHNPage = html.range(of: #"id=["']hnmain["']"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let isLoginOnly = html.range(of: #"action=["']login["']"#, options: [.regularExpression, .caseInsensitive]) != nil && HNHTMLParser.loggedInUser(in: html) == nil
+        guard isHNPage, !isLoginOnly else {
+            throw NativeAppError.account("Hacker News did not confirm the submission. Try again.")
         }
     }
 

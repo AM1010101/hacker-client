@@ -53,9 +53,10 @@ struct OfflineView: View {
                     Text("Snapshot").foregroundColor(.primary)
                 }
 
-                if !offline.stories().isEmpty {
+                let visibleOfflineStories = offline.stories().filter { !store.isUserBlocked($0.by) }
+                if !visibleOfflineStories.isEmpty {
                     Section {
-                        ForEach(Array(offline.stories().enumerated()), id: \.element.id) { index, story in
+                        ForEach(Array(visibleOfflineStories.enumerated()), id: \.element.id) { index, story in
                             OfflineStoryRow(story: story, rank: index + 1)
                         }
                     } header: {

@@ -15,6 +15,7 @@ struct DiscussionView: View {
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var offline: OfflineSnapshotManager
     @EnvironmentObject private var store: AppStore
+    @Environment(\.openURL) private var openURL
     @State private var currentStory: Story
     @State private var comments: [Comment] = []
     @State private var isLoading = false
@@ -38,10 +39,11 @@ struct DiscussionView: View {
     }
 
     private var orderedComments: [Comment] {
+        let visible = comments.filter { !store.isUserBlocked($0.by) }
         switch sort {
-        case .hackerNews: return comments
-        case .newest: return comments.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
-        case .oldest: return comments.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
+        case .hackerNews: return visible
+        case .newest: return visible.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
+        case .oldest: return visible.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
         }
     }
 
@@ -50,7 +52,7 @@ struct DiscussionView: View {
 
     @EnvironmentObject private var sources: StorySources
     private var sample: String {
-        comments.lazy.filter { $0.isVisible && $0.id > 0 }.compactMap(\.text).prefix(20)
+        comments.lazy.filter { $0.isVisible && $0.id > 0 && !store.isUserBlocked($0.by) }.compactMap(\.text).prefix(20)
             .map { html in
                 let plain = CommentText.render(html, font: .preferredFont(forTextStyle: .body), offline: true).string
                 return String(plain.prefix(400)) + (plain.count > 400 ? "…" : "")
@@ -141,6 +143,24 @@ struct DiscussionView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(!store.bookmarkedIDs.contains(currentStory.id) ? "Save story" : "Remove saved story")
                         }
+                        Menu {
+                            if let reportURL = URL(string: "https://news.ycombinator.com/item?id=\(currentStory.id)") {
+                                Button { openURL(reportURL) } label: {
+                                    Label("Report on Hacker News", systemImage: "flag")
+                                }
+                            }
+                            if let authorName = currentStory.by, !authorName.isEmpty {
+                                Button(role: .destructive) {
+                                    ClientStyle.tap()
+                                    store.blockUser(authorName)
+                                } label: {
+                                    Label("Block \(authorName)", systemImage: "hand.raised")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("More story actions")
                     }
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -249,6 +269,7 @@ private struct CommentBranch: View {
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var offline: OfflineSnapshotManager
     @EnvironmentObject private var store: AppStore
+    @Environment(\.openURL) private var openURL
 
     @State private var isExpanded = false
     @State private var isCollapsed = false
@@ -268,7 +289,7 @@ private struct CommentBranch: View {
     }
 
     private var orderedChildren: [Comment] {
-        let children = self.children + pendingReplies
+        let children = (self.children + pendingReplies).filter { !store.isUserBlocked($0.by) }
         switch sort {
         case .hackerNews: return children
         case .newest: return children.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
@@ -340,6 +361,29 @@ private struct CommentBranch: View {
                     if !isOffline, comment.id > 0, account.isSignedIn, comment.isVisible {
                         Button { showReply = true } label: { Text("Reply").frame(minHeight: 44) }
                             .buttonStyle(.borderless)
+                    }
+                    if comment.id > 0 {
+                        Menu {
+                            if let reportURL = URL(string: "https://news.ycombinator.com/item?id=\(comment.id)") {
+                                Button { openURL(reportURL) } label: {
+                                    Label("Report on Hacker News", systemImage: "flag")
+                                }
+                            }
+                            if let authorName = comment.by, !authorName.isEmpty {
+                                Button(role: .destructive) {
+                                    ClientStyle.tap()
+                                    store.blockUser(authorName)
+                                } label: {
+                                    Label("Block \(authorName)", systemImage: "hand.raised")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .foregroundColor(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("More comment actions")
                     }
                     let count = (comment.kids?.count ?? 0) + pendingReplies.count
                     if count > 0 {

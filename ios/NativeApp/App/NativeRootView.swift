@@ -178,7 +178,7 @@ private struct WelcomeTour: View {
                     Text(steps[page].detail).font(.title3).lineSpacing(4)
                     if page == 1 {
                         Toggle("Show unread stories only", isOn: $unread)
-                        Label("Bookmarks stay on this device. Upvotes go to your Hacker News account. iCloud sync isn’t available yet.", systemImage: "icloud.slash")
+                        Label("Bookmarks stay on this device. Upvotes go to your Hacker News account. iCloud sync isn’t available.", systemImage: "icloud.slash")
                             .font(.callout)
                     } else if page == 2 {
                         Text(ReadingAssistant.available ? "Tap AI for summaries of the article and comments, then ask a question." : "Tap AI to see excerpts from the article and comments.")

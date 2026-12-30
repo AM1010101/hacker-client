@@ -851,6 +851,7 @@ struct InsightPanel: View {
         if isOffline {
             func replies(to id: Int, author: String?) -> [ThreadComment] {
                 offline.comments(for: id).flatMap { comment -> [ThreadComment] in
+                    guard !store.isUserBlocked(comment.by) else { return [] }
                     let own = comment.isVisible ? comment.text.map { [ThreadComment(author: comment.by ?? "unknown", parent: author, html: $0)] } ?? [] : []
                     return own + replies(to: comment.id, author: comment.by)
                 }
@@ -858,6 +859,7 @@ struct InsightPanel: View {
             thread = replies(to: story.id, author: nil)
         } else {
             thread = try await HackerNewsClient().fetchThread(story: story)
+                .filter { !store.isUserBlocked($0.author) }
         }
         var result: [String] = []
         for (index, comment) in thread.enumerated() {

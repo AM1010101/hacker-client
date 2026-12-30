@@ -8,9 +8,11 @@ struct SavedStoriesView: View {
     private var stories: [Story] {
         let term = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.bookmarks.values.filter { story in
-            term.isEmpty || store.history.tags[story.id]?.localizedStandardContains(term) == true || story.title.localizedStandardContains(term)
-                || story.by?.localizedStandardContains(term) == true
-                || story.sourceDomain?.localizedStandardContains(term) == true
+            !store.isUserBlocked(story.by) && (
+                term.isEmpty || store.history.tags[story.id]?.localizedStandardContains(term) == true || story.title.localizedStandardContains(term)
+                    || story.by?.localizedStandardContains(term) == true
+                    || story.sourceDomain?.localizedStandardContains(term) == true
+            )
         }.sorted { ($0.time ?? 0) > ($1.time ?? 0) }
     }
 

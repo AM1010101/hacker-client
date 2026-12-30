@@ -913,3 +913,20 @@ final class ReadingAssistantTests: XCTestCase {
         XCTAssertEqual(result.first, String(paragraph.prefix(400)) + "…")
     }
 }
+
+final class WebsiteResponseValidationTests: XCTestCase {
+    func testCommentValidationAcceptsHNPageAndRejectsRateLimitsAndBareErrors() {
+        XCTAssertNoThrow(try HNWebsiteClient.validateCommentResponse(#"<html><body><table id="hnmain"><tr><td><a id="me">ada</a></td></tr></table></body></html>"#))
+        XCTAssertThrowsError(try HNWebsiteClient.validateCommentResponse("You're posting too fast. Please slow down. Thanks."))
+        XCTAssertThrowsError(try HNWebsiteClient.validateCommentResponse("Unknown or expired link."))
+        XCTAssertThrowsError(try HNWebsiteClient.validateCommentResponse(#"<html><body><table id="hnmain"><form action="login"></form></table></body></html>"#))
+    }
+
+    func testSubmissionValidationAcceptsHNPageAndRejectsDuplicatesAndErrors() {
+        XCTAssertNoThrow(try HNWebsiteClient.validateSubmissionResponse(#"<html><body><table id="hnmain"><tr><td><a id="me">ada</a></td></tr></table></body></html>"#))
+        XCTAssertThrowsError(try HNWebsiteClient.validateSubmissionResponse("That URL has already been submitted."))
+        XCTAssertThrowsError(try HNWebsiteClient.validateSubmissionResponse("You're posting too fast. Please slow down."))
+        XCTAssertThrowsError(try HNWebsiteClient.validateSubmissionResponse(#"<html><body><table id="hnmain"><input name="fnop" value="submit-page"></table></body></html>"#))
+        XCTAssertThrowsError(try HNWebsiteClient.validateSubmissionResponse("Something went wrong."))
+    }
+}

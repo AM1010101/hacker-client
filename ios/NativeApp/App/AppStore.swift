@@ -10,6 +10,14 @@ final class AppStore: ObservableObject {
             }
         }
     }
+    @Published private(set) var blockedUsers: Set<String> = Set(
+        (UserDefaults.standard.stringArray(forKey: "native.blockedUsers") ?? []).map { $0.lowercased() }
+    ) {
+        didSet {
+            cachedPicks = nil
+            UserDefaults.standard.set(Array(blockedUsers).sorted(), forKey: "native.blockedUsers")
+        }
+    }
     @Published private(set) var candidates: [Story] = [] { didSet { cachedPicks = nil } }
     @Published private(set) var curating = false
     @Published private(set) var curatorError: String?
@@ -66,7 +74,11 @@ final class AppStore: ObservableObject {
                 }
             }
         }
-        let pool = candidates.filter { !history.hidden.contains($0.id) && (!unread || history.read[$0.id] == nil) }
+        let pool = candidates.filter {
+            !history.hidden.contains($0.id)
+                && !isUserBlocked($0.by)
+                && (!unread || history.read[$0.id] == nil)
+        }
         let rows = feed.rank(pool, interests: interests)
         cachedPicks = (feed, unread, rows)
         return rows
@@ -117,7 +129,8 @@ final class AppStore: ObservableObject {
     }
 
     var stories: [Story] {
-        feedStates[selectedFeed]?.storyIDs.compactMap { storiesByID[$0] } ?? []
+        (feedStates[selectedFeed]?.storyIDs.compactMap { storiesByID[$0] } ?? [])
+            .filter { !isUserBlocked($0.by) }
     }
     var bookmarks: [Int: Story] {
         Dictionary(uniqueKeysWithValues: bookmarkedIDs.compactMap { id in storiesByID[id].map { (id, $0) } })
@@ -247,6 +260,31 @@ final class AppStore: ObservableObject {
     func setOfflineTabVisible(_ visible: Bool) {
         showOfflineTab = visible
         UserDefaults.standard.set(visible, forKey: "native.showOffline")
+    }
+
+    func isUserBlocked(_ username: String?) -> Bool {
+        guard let normalized = Self.normalizedUsername(username) else { return false }
+        return blockedUsers.contains(normalized)
+    }
+
+    func blockUser(_ username: String) {
+        guard let normalized = Self.normalizedUsername(username) else { return }
+        blockedUsers.insert(normalized)
+    }
+
+    func unblockUser(_ username: String) {
+        guard let normalized = Self.normalizedUsername(username) else { return }
+        blockedUsers.remove(normalized)
+    }
+
+    func clearReadingHistory() {
+        history = ReadingHistory()
+        UserDefaults.standard.removeObject(forKey: "native.history")
+    }
+
+    private static func normalizedUsername(_ username: String?) -> String? {
+        guard let trimmed = username?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed.lowercased()
     }
 
     func setScrollAnchor(_ storyID: Int, for feed: FeedKind) {

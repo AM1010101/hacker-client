@@ -26,6 +26,7 @@
 		A10000000000000000000034 /* WebArticleExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebArticleExtractor.swift; sourceTree = "<group>"; };
 		A1000000000000000000003A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = App/App/Assets.xcassets; sourceTree = "<group>"; };
 		A1000000000000000000003E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NativeApp/Info.plist; sourceTree = "<group>"; };
+		A1000000000000000000006F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A10000000000000000000040 /* HNHTMLParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HNHTMLParser.swift; sourceTree = "<group>"; };
 		A10000000000000000000051 /* ReaderHTMLSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderHTMLSanitizer.swift; sourceTree = "<group>"; };
 		A10000000000000000000041 /* NativeAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAppTests.swift; sourceTree = "<group>"; };
@@ -48,8 +49,8 @@
 		A10000000000000000000047 /* Test Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000048 /* Test Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000049,); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000009 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A1000000000000000000000A /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000022, A1000000000000000000003B,); runOnlyForDeploymentPostprocessing = 0; };
-		A1000000000000000000000B /* NativeApp */ = {isa = PBXGroup; children = (A10000000000000000000016, A10000000000000000000017, A10000000000000000000018, A1000000000000000000001B, A10000000000000000000031,); path = NativeApp; sourceTree = "<group>"; };
+		A1000000000000000000000A /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000022, A1000000000000000000003B, A10000000000000000000070,); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000B /* NativeApp */ = {isa = PBXGroup; children = (A10000000000000000000016, A10000000000000000000017, A10000000000000000000018, A1000000000000000000001B, A10000000000000000000031, A1000000000000000000006F,); path = NativeApp; sourceTree = "<group>"; };
 		A1000000000000000000000C /* Products */ = {isa = PBXGroup; children = (A10000000000000000000004, A10000000000000000000043, A10000000000000000000063,); name = Products; sourceTree = "<group>"; };
 		A1000000000000000000000D /* Project root */ = {isa = PBXGroup; children = (A1000000000000000000000B, A1000000000000000000000C, A1000000000000000000001F, A1000000000000000000003A, A1000000000000000000003E, A1000000000000000000004A, A10000000000000000000065,); sourceTree = "<group>"; };
 		A1000000000000000000000E /* NativeApp target */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000015; buildPhases = (A10000000000000000000008, A10000000000000000000009, A1000000000000000000000A,); buildRules = (); dependencies = (); name = NativeApp; productName = NativeApp; productReference = A10000000000000000000004; productType = "com.apple.product-type.application"; };
@@ -84,6 +85,7 @@
 		A10000000000000000000060 /* Search */ = {isa = PBXGroup; children = (A10000000000000000000057,); path = Search; sourceTree = "<group>"; };
 		A10000000000000000000061 /* Settings */ = {isa = PBXGroup; children = (A10000000000000000000058,); path = Settings; sourceTree = "<group>"; };
 		A1000000000000000000003B /* App assets in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003A; };
+		A10000000000000000000070 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000006F; };
 		A10000000000000000000044 /* HNHTMLParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040; };
 		A10000000000000000000052 /* ReaderHTMLSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000051; };
 		A10000000000000000000046 /* NativeAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000041; };

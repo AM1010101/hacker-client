@@ -1,37 +1,49 @@
 # App Store submission kit — Hacker Client
 
-Everything needed for the Phase-3 listing. Files:
+Everything needed for the **$4.99 upfront** App Store launch of the native
+SwiftUI app (`ios/NativeApp.xcodeproj`, Release bundle ID
+`com.scratchpad.hackerclient`).
 
-- **app-store-listing.md** — name, subtitle, description, keywords, category,
-  price, age rating. Paste into App Store Connect's App Store tab.
-- **privacy-policy.md** — host this and use its URL as the Privacy Policy URL
-  (required). Hosting options below.
-- **app-privacy-answers.md** — how to answer the App Privacy questionnaire and
-  what to put in Review Notes.
-- **../../store/screenshots/** — 6.9" App Store screenshots (1320 × 2868).
+## Files
 
-## Hosting the privacy policy (pick one)
+- **app-store-listing.md** — name, subtitle, promotional text, description,
+  keywords, URLs, category (`News`), price (`$4.99` one-time), and age rating.
+  Paste into App Store Connect's App Store tab.
+- **privacy-policy.md** — public privacy policy covering local storage,
+  Hacker News / Firebase / Algolia / WKWebView network requests, Siri, and
+  on-device AI (`FoundationModels`).
+- **../../store/screenshots/** — opaque (`hasAlpha: no`) PNG screenshots.
 
-**Option A — GitHub Pages (free, gives a clean URL):**
-1. Push this repo (or a docs repo) to GitHub.
-2. Settings ▸ Pages ▸ deploy from branch. Point it at a folder containing an
-   HTML/Markdown version of the policy.
-3. Use the resulting `https://<user>.github.io/.../privacy` URL.
+## Public repository & privacy policy URL
 
-**Option B — GitHub Gist (fastest):**
-1. Create a public gist with the contents of `privacy-policy.md`.
-2. Use the gist's URL. (Apple accepts a gist URL.)
+Once `https://github.com/AM1010101/hacker-client` is made public:
 
-**Option C — any page you control** (a Notion public page, a personal site,
-etc.). It just needs to be a stable public URL showing the policy text.
+- **Support URL:** `https://github.com/AM1010101/hacker-client`
+- **Privacy Policy URL (pick one):**
+  - **Direct GitHub link:** `https://github.com/AM1010101/hacker-client/blob/main/docs/store/privacy-policy.md`
+  - **GitHub Pages:** enable Pages in repository settings for a clean HTML URL.
+  - **Public GitHub Gist:** paste `privacy-policy.md` into a public gist (Apple accepts gist URLs).
 
-## Contact email
-The listing and privacy policy currently use merrin101@gmail.com as the
-support/contact address. Change it in both files if you'd rather use a
-dedicated address.
+## Contact & Support
+
+Support and privacy inquiries are routed through GitHub Issues at
+`https://github.com/AM1010101/hacker-client/issues` (update in
+`privacy-policy.md`, `README.md`, and `SettingsView.swift` if you prefer a
+dedicated support email).
 
 ## Screenshot requirements
-Apple currently requires **6.9-inch** iPhone screenshots (1320 × 2868 or
-2868 × 1320). The ones in `../../store/screenshots/` are captured at that size from an
-iPhone 16 Pro Max simulator. You need 1–10; 3–5 is typical. Upload under the
-"iPhone 6.9\" Display" slot — Apple reuses them for smaller sizes.
+
+App Store Connect rejects PNGs with an alpha channel (`hasAlpha: yes`).
+All PNGs in `../../store/screenshots/` have been converted to opaque RGB PNGs
+(`hasAlpha: no`), **but they are from the earlier Capacitor UI** and should be
+recaptured from `NativeApp` before final submission.
+
+Current App Store Connect display sizes:
+
+- **iPhone (medium — required):** `1206 × 2622` or `1179 × 2556` (portrait;
+  landscape equivalents also accepted).
+- **iPad 13-inch (required because `TARGETED_DEVICE_FAMILY = "1,2"`):**
+  `2064 × 2752` or `2048 × 2732`.
+- **iPhone 6.9-inch (optional):** `1320 × 2868` (or `2868 × 1320`).
+- **iPhone Duo (optional — required for the Duo badge):** `2007 × 2853` (inner
+  display) and `1398 × 2034` (outer display).

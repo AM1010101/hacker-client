@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SearchView: View {
+    @EnvironmentObject private var store: AppStore
     @State private var query = ""
     @State private var stories: [Story] = []
     @State private var isLoading = false
@@ -55,10 +56,11 @@ struct SearchView: View {
                         Task { await search(nextPage: hasMore, requestID: requestID) }
                     }
                 }
-                ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
+                let visibleStories = stories.filter { !store.isUserBlocked($0.by) }
+                ForEach(Array(visibleStories.enumerated()), id: \.element.id) { index, story in
                     StoryRow(story: story, rank: index + 1)
                         .onAppear {
-                            if story.id == stories.last?.id && hasMore {
+                            if story.id == visibleStories.last?.id && hasMore {
                                 Task { await search(nextPage: true, requestID: requestID) }
                             }
                         }

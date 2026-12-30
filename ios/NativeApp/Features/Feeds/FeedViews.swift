@@ -391,6 +391,7 @@ private struct VisibleStoryOffsets: PreferenceKey {
 struct StoryRow: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.openURL) private var openURL
     let story: Story
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rank: Int
@@ -491,8 +492,47 @@ struct StoryRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(store.bookmarkedIDs.contains(currentStory.id) ? "Remove saved story" : "Save story")
+                Menu {
+                    if let reportURL = URL(string: "https://news.ycombinator.com/item?id=\(currentStory.id)") {
+                        Button { openURL(reportURL) } label: {
+                            Label("Report on Hacker News", systemImage: "flag")
+                        }
+                    }
+                    if let authorName = currentStory.by, !authorName.isEmpty {
+                        Button(role: .destructive) {
+                            ClientStyle.tap()
+                            store.blockUser(authorName)
+                        } label: {
+                            Label("Block \(authorName)", systemImage: "hand.raised")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundColor(muted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More actions")
             }
             .font(.subheadline.weight(.medium))
+        }
+        .contextMenu {
+            Button { ClientStyle.tap(); store.toggleBookmark(currentStory) } label: {
+                Label(store.bookmarkedIDs.contains(currentStory.id) ? "Unsave" : "Save", systemImage: "bookmark")
+            }
+            if let reportURL = URL(string: "https://news.ycombinator.com/item?id=\(currentStory.id)") {
+                Button { openURL(reportURL) } label: {
+                    Label("Report on Hacker News", systemImage: "flag")
+                }
+            }
+            if let authorName = currentStory.by, !authorName.isEmpty {
+                Button(role: .destructive) {
+                    ClientStyle.tap()
+                    store.blockUser(authorName)
+                } label: {
+                    Label("Block \(authorName)", systemImage: "hand.raised")
+                }
+            }
         }
         .frame(maxWidth: 720, alignment: .leading)
         .frame(maxWidth: .infinity)

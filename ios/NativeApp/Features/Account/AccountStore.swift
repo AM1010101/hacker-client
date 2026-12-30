@@ -52,7 +52,9 @@ final class AccountStore: ObservableObject {
         defer { isBusy = false }
         await client.logout()
         username = nil
+        votedIDs = []
         UserDefaults.standard.removeObject(forKey: "native.hnUser")
+        UserDefaults.standard.removeObject(forKey: "native.votedIDs")
     }
 
     func toggleVote(itemID: Int) async throws -> Bool {
