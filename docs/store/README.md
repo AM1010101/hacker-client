@@ -31,19 +31,21 @@ Support and privacy inquiries are routed through GitHub Issues at
 `privacy-policy.md`, `README.md`, and `SettingsView.swift` if you prefer a
 dedicated support email).
 
-## Screenshot requirements
+## Screenshot inventory
 
 App Store Connect rejects PNGs with an alpha channel (`hasAlpha: yes`).
-All PNGs in `../../store/screenshots/` have been converted to opaque RGB PNGs
-(`hasAlpha: no`), **but they are from the earlier Capacitor UI** and should be
-recaptured from `NativeApp` before final submission.
+All PNGs in `../../store/screenshots/` are fresh captures from the native
+SwiftUI `NativeApp` and verified opaque (`hasAlpha: no`):
 
-Current App Store Connect display sizes:
-
-- **iPhone (medium — required):** `1206 × 2622` or `1179 × 2556` (portrait;
-  landscape equivalents also accepted).
-- **iPad 13-inch (required because `TARGETED_DEVICE_FAMILY = "1,2"`):**
-  `2064 × 2752` or `2048 × 2732`.
-- **iPhone 6.9-inch (optional):** `1320 × 2868` (or `2868 × 1320`).
-- **iPhone Duo (optional — required for the Duo badge):** `2007 × 2853` (inner
-  display) and `1398 × 2034` (outer display).
+- **iPhone (medium — `1206 × 2622`, iPhone 18 Pro)** in `../../store/screenshots/iphone/`:
+  - `01-feed.png` — Top stories feed (light mode)
+  - `02-discussion.png` — Threaded story discussion (light mode)
+  - `03-reader-dark.png` — Threaded story discussion (dark mode)
+  - `04-settings-or-feeds.png` — Native SwiftUI Settings (reading, on-device AI prompts, appearance)
+- **iPad 13-inch (`2064 × 2752`, iPad Pro 13-inch M5)** in `../../store/screenshots/ipad/`:
+  - `01-feed.png` — Adaptive split-pane layout (feed + discussion, light mode)
+  - `02-discussion-dark.png` — Adaptive split-pane layout (dark mode)
+- **iPhone Duo (`1398 × 2034`, outer display)** in `../../store/screenshots/duo/`:
+  - `01-duo-outer.png` — iPhone Duo outer display discussion (light mode)
+  - `02-duo-dark.png` — iPhone Duo outer display discussion (dark mode)
+  - *(Note: `2007 × 2853` inner display screenshots require unfolding the Duo simulator posture in Simulator.app if needed for the optional Duo badge.)*

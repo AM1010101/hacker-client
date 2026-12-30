@@ -533,9 +533,9 @@ final class HNWebsiteClientTests: XCTestCase {
     func testCommentAndStorySubmissionEncodeHackerNewsFormFields() async throws {
         FixtureURLProtocol.reset(responses: [
             "/reply?id=42": try Data(contentsOf: fixtureURL("comment-form", extension: "html")),
-            "/comment": Data("<html>posted</html>".utf8),
+            "/comment": Data("<html><body><table id=\"hnmain\"><tr><td>posted</td></tr></table></body></html>".utf8),
             "/submit": try Data(contentsOf: fixtureURL("submit-form", extension: "html")),
-            "/r": Data("<html>submitted</html>".utf8)
+            "/r": Data("<html><body><table id=\"hnmain\"><tr><td>submitted</td></tr></table></body></html>".utf8)
         ])
         let client = HNWebsiteClient(session: fixtureSession())
 

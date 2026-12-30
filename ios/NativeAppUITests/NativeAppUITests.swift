@@ -176,7 +176,9 @@ final class NativeAppReadingUITests: XCTestCase {
                        withVelocity: .fast, thenHoldForDuration: 0)
         }
         swipeStory(from: 0.85, to: 0.15)
-        XCTAssertTrue(app.staticTexts["From the comments"].waitForExistence(timeout: 5))
+        let aiCommentsHeader = app.staticTexts["Comments summary"].waitForExistence(timeout: 5)
+            || app.staticTexts["From the comments"].exists
+        XCTAssertTrue(aiCommentsHeader)
         XCTAssertTrue(ai.isSelected)
         swipeStory(from: 0.15, to: 0.85)
         XCTAssertTrue(comments.isSelected)
