@@ -42,9 +42,13 @@ SwiftUI `NativeApp` and verified opaque (`hasAlpha: no`):
   - `02-discussion.png` — Threaded story discussion (light mode)
   - `03-reader-dark.png` — Threaded story discussion (dark mode)
   - `04-settings-or-feeds.png` — Native SwiftUI Settings (reading, on-device AI prompts, appearance)
+  - `05-reader.png` — Clean Article Reader view (light mode)
+  - `06-search-or-saved.png` — Live Algolia Search results
 - **iPad 13-inch (`2064 × 2752`, iPad Pro 13-inch M5)** in `../../store/screenshots/ipad/`:
   - `01-feed.png` — Adaptive split-pane layout (feed + discussion, light mode)
-  - `02-discussion-dark.png` — Adaptive split-pane layout (dark mode)
+  - `02-discussion-dark.png` — Adaptive split-pane layout (feed + discussion, dark mode)
+  - `03-reader.png` — Adaptive split-pane layout (feed + Article Reader, light mode)
+  - `04-reader-dark.png` — Adaptive split-pane layout (feed + Article Reader, dark mode)
 - **iPhone Duo (`1398 × 2034`, outer display)** in `../../store/screenshots/duo/`:
   - `01-duo-outer.png` — iPhone Duo outer display discussion (light mode)
   - `02-duo-dark.png` — iPhone Duo outer display discussion (dark mode)
